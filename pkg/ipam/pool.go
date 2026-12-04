@@ -89,7 +89,7 @@ func (p *cidrPool) allocate(addr netip.Addr) error {
 	return fmt.Errorf("IP %s not in range of any CIDR", addr)
 }
 
-func (p *cidrPool) allocateNext() (netip.Addr, error) {
+func (p *cidrPool) allocateNext() (netip.Prefix, error) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 
@@ -102,10 +102,16 @@ func (p *cidrPool) allocateNext() (netip.Addr, error) {
 		if ipAllocator.Free() == 0 {
 			continue
 		}
-		return ipAllocator.AllocateNext()
+		addr, err := ipAllocator.AllocateNext()
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+
+		prefix := netip.PrefixFrom(addr, ipAllocator.CIDR().Bits())
+		return prefix, nil
 	}
 
-	return netip.Addr{}, errAllCIDRsExhausted
+	return netip.Prefix{}, errAllCIDRsExhausted
 }
 
 func (p *cidrPool) release(addr netip.Addr) {

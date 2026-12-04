@@ -976,6 +976,9 @@ func (m *MultiPoolManager) poolByFamilyLocked(poolName Pool, family Family) *cid
 	return nil
 }
 
+// AllocateNext reserves one of the IPs from the pool, for the requested family.
+// The field AllocationResult.PrefixLength of the returned allocation is the prefix length of the
+// CIDR the IP was reserved from.
 func (m *MultiPoolManager) AllocateNext(owner string, poolName Pool, family Family, syncUpstream bool) (*AllocationResult, error) {
 	m.poolsMutex.Lock()
 	defer m.poolsMutex.Unlock()
@@ -998,14 +1001,19 @@ func (m *MultiPoolManager) AllocateNext(owner string, poolName Pool, family Fami
 		return nil, err
 	}
 
-	addr, err := pool.allocateNext()
+	prefix, err := pool.allocateNext()
 	if err != nil {
 		m.pendingIPsPerPool.upsertPendingAllocation(poolName, owner, family)
 		return nil, err
 	}
 
 	m.pendingIPsPerPool.markAsAllocated(poolName, owner, family)
-	return &AllocationResult{IP: addr, IPPoolName: poolName, SkipMasquerade: skipMasq}, nil
+	return &AllocationResult{
+		IP:             prefix.Addr(),
+		PrefixLength:   prefix.Bits(),
+		IPPoolName:     poolName,
+		SkipMasquerade: skipMasq,
+	}, nil
 }
 
 func (m *MultiPoolManager) AllocateIP(addr netip.Addr, owner string, poolName Pool, family Family, syncUpstream bool) (*AllocationResult, error) {
