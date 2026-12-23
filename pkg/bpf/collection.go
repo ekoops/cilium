@@ -169,6 +169,10 @@ type CollectionOptions struct {
 	// ProgramPatches transform the instructions in a program after
 	// reachability pruning.
 	ProgramPatches map[string]func(asm.Instructions) (asm.Instructions, error)
+
+	// PossibleCPUs is the number of possible CPUs the per-CPU auxiliary data is sized for. Zero
+	// means the number of possible CPUs of the host.
+	PossibleCPUs int
 }
 
 func (co *CollectionOptions) populateMapReplacements() {
@@ -179,6 +183,104 @@ func (co *CollectionOptions) populateMapReplacements() {
 	for n, m := range co.MapReplacements {
 		co.CollectionOptions.MapReplacements[n] = m.m
 	}
+}
+
+// PreparedCollection is the result of [PrepareCollection].
+type PreparedCollection struct {
+	// Spec is a rewritten copy of the spec given to [PrepareCollection].
+	Spec *ebpf.CollectionSpec
+
+	// Used by [LoadCollection] after loading.
+	fixed     *set.Set[string]
+	toReplace []string
+}
+
+// PrepareCollection applies to a copy of spec every rewrite that [LoadCollection] performs before
+// loading it into the kernel: map patches and renames, runtime configs, pruning of unreachable
+// programs and maps, tail call resolution and program patches. It doesn't need a kernel, so it can
+// be used to inspect exactly what would be loaded for the given opts.
+//
+// The only host dependencies are the maps pinned under opts.Maps.PinPath, if set, and the number of
+// possible CPUs, unless opts.PossibleCPUs is set.
+func PrepareCollection(
+	logger *slog.Logger,
+	spec *ebpf.CollectionSpec,
+	opts *CollectionOptions,
+) (*PreparedCollection, error) {
+	if spec == nil {
+		return nil, errors.New("can't prepare nil CollectionSpec")
+	}
+
+	if opts == nil {
+		opts = &CollectionOptions{}
+	}
+
+	if err := checkUnspecifiedPrograms(spec); err != nil {
+		return nil, fmt.Errorf("checking for unspecified programs: %w", err)
+	}
+
+	// Copy spec so the modifications below don't affect the input parameter,
+	// allowing the spec to be safely re-used by the caller.
+	spec = spec.Copy()
+
+	if err := patchMaps(spec, opts.MapRegistry); err != nil {
+		return nil, fmt.Errorf("replacing maps from registry: %w", err)
+	}
+
+	// Handle BPF_F_RDONLY_PROG flag compatibility for pinned maps before loading.
+	// This ensures BPF programs can reuse existing pinned maps during upgrades
+	// where the flag state differs between old and new versions.
+	if err := adjustMapFlagsForUpgrade(logger, spec, &opts.CollectionOptions); err != nil {
+		return nil, fmt.Errorf("adjusting map flags for upgrade: %w", err)
+	}
+
+	if err := renameMaps(spec, opts.MapRenames); err != nil {
+		return nil, fmt.Errorf("renaming maps: %w", err)
+	}
+
+	if err := applyConstants(spec, opts.Constants); err != nil {
+		return nil, fmt.Errorf("applying variable overrides: %w", err)
+	}
+
+	reach, err := computeReachability(spec)
+	if err != nil {
+		return nil, fmt.Errorf("computing reachability: %w", err)
+	}
+
+	if err := removeUnusedTailcalls(spec, reach, logger); err != nil {
+		return nil, fmt.Errorf("removing unused tail calls: %w", err)
+	}
+
+	if err := resolveTailCalls(spec); err != nil {
+		return nil, fmt.Errorf("resolving tail calls: %w", err)
+	}
+
+	if err := nopUnusedFuncs(spec, reach, logger); err != nil {
+		return nil, fmt.Errorf("blinding unused global functions: %w", err)
+	}
+
+	fixed := fixedResources(spec, opts.Keep)
+	if err := removeUnusedMaps(spec, fixed, reach, logger); err != nil {
+		return nil, fmt.Errorf("pruning unused maps: %w", err)
+	}
+
+	if err := dumpConstants(spec, opts); err != nil {
+		return nil, fmt.Errorf("writing constants: %w", err)
+	}
+
+	if err := modifyAuxData(spec, opts.PossibleCPUs); err != nil {
+		return nil, fmt.Errorf("loading auxiliary data: %w", err)
+	}
+
+	// Find and strip all CILIUM_PIN_REPLACE pinning flags before creating the
+	// Collection. ebpf-go will reject maps with pins it doesn't recognize.
+	toReplace := consumePinReplace(spec)
+
+	if err := patchPrograms(spec, opts.ProgramPatches); err != nil {
+		return nil, fmt.Errorf("applying program patches: %w", err)
+	}
+
+	return &PreparedCollection{Spec: spec, fixed: fixed, toReplace: toReplace}, nil
 }
 
 // LoadCollection loads the given spec into the kernel with the specified opts.
@@ -204,10 +306,6 @@ func LoadCollection(logger *slog.Logger, spec *ebpf.CollectionSpec, opts *Collec
 		opts = &CollectionOptions{}
 	}
 
-	if err := checkUnspecifiedPrograms(spec); err != nil {
-		return nil, nil, fmt.Errorf("checking for unspecified programs: %w", err)
-	}
-
 	opts.populateMapReplacements()
 
 	logger.Debug("Loading Collection into kernel",
@@ -215,66 +313,13 @@ func LoadCollection(logger *slog.Logger, spec *ebpf.CollectionSpec, opts *Collec
 		logfields.Constants, printConstants(opts.Constants),
 	)
 
-	// Copy spec so the modifications below don't affect the input parameter,
-	// allowing the spec to be safely re-used by the caller.
-	spec = spec.Copy()
-
-	if err := patchMaps(spec, opts.MapRegistry); err != nil {
-		return nil, nil, fmt.Errorf("replacing maps from registry: %w", err)
-	}
-
-	// Handle BPF_F_RDONLY_PROG flag compatibility for pinned maps before loading.
-	// This ensures BPF programs can reuse existing pinned maps during upgrades
-	// where the flag state differs between old and new versions.
-	if err := adjustMapFlagsForUpgrade(logger, spec, &opts.CollectionOptions); err != nil {
-		return nil, nil, fmt.Errorf("adjusting map flags for upgrade: %w", err)
-	}
-
-	if err := renameMaps(spec, opts.MapRenames); err != nil {
-		return nil, nil, fmt.Errorf("renaming maps: %w", err)
-	}
-
-	if err := applyConstants(spec, opts.Constants); err != nil {
-		return nil, nil, fmt.Errorf("applying variable overrides: %w", err)
-	}
-
-	reach, err := computeReachability(spec)
+	prepared, err := PrepareCollection(logger, spec, opts)
 	if err != nil {
-		return nil, nil, fmt.Errorf("computing reachability: %w", err)
+		return nil, nil, err
 	}
-
-	if err := removeUnusedTailcalls(spec, reach, logger); err != nil {
-		return nil, nil, fmt.Errorf("removing unused tail calls: %w", err)
-	}
-
-	if err := resolveTailCalls(spec); err != nil {
-		return nil, nil, fmt.Errorf("resolving tail calls: %w", err)
-	}
-
-	if err := nopUnusedFuncs(spec, reach, logger); err != nil {
-		return nil, nil, fmt.Errorf("blinding unused global functions: %w", err)
-	}
-
-	fixed := fixedResources(spec, opts.Keep)
-	if err := removeUnusedMaps(spec, fixed, reach, logger); err != nil {
-		return nil, nil, fmt.Errorf("pruning unused maps: %w", err)
-	}
-
-	if err := dumpConstants(spec, opts); err != nil {
-		return nil, nil, fmt.Errorf("writing constants: %w", err)
-	}
-
-	if err := modifyAuxData(spec); err != nil {
-		return nil, nil, fmt.Errorf("loading auxiliary data: %w", err)
-	}
-
-	// Find and strip all CILIUM_PIN_REPLACE pinning flags before creating the
-	// Collection. ebpf-go will reject maps with pins it doesn't recognize.
-	toReplace := consumePinReplace(spec)
-
-	if err := patchPrograms(spec, opts.ProgramPatches); err != nil {
-		return nil, nil, fmt.Errorf("applying program patches: %w", err)
-	}
+	spec = prepared.Spec
+	fixed := prepared.fixed
+	toReplace := prepared.toReplace
 
 	// Attempt to load the Collection.
 	coll, err := ebpf.NewCollectionWithOptions(spec, opts.CollectionOptions)
@@ -445,7 +490,7 @@ func logFreedMaps(logger *slog.Logger, coll *ebpf.Collection, fixed *set.Set[str
 	logger.Debug("No freed maps found after loading Collection")
 }
 
-func modifyAuxData(spec *ebpf.CollectionSpec) error {
+func modifyAuxData(spec *ebpf.CollectionSpec, possibleCPUs int) error {
 	auxData, found := spec.Maps[".data.aux"]
 	if !found {
 		return nil
@@ -472,7 +517,13 @@ func modifyAuxData(spec *ebpf.CollectionSpec) error {
 
 	// Resize the map so it has a copy of the values for each possible CPU, rounded
 	// up to the next power of two.
-	cpus := ebpf.MustPossibleCPU()
+	cpus := possibleCPUs
+	if cpus == 0 {
+		cpus = ebpf.MustPossibleCPU()
+	}
+	if cpus < 0 {
+		return fmt.Errorf("invalid number of possible CPUs: %d", cpus)
+	}
 	cpuSlots := nextPow2(uint64(cpus))
 	valueSize := uint32(cpuSlots) * uint32(stride)
 	auxData.Contents[0] = ebpf.MapKV{Key: uint32(0), Value: make([]byte, valueSize)}
