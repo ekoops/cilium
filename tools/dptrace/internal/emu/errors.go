@@ -6,6 +6,8 @@ package emu
 import (
 	"errors"
 	"fmt"
+
+	"github.com/cilium/ebpf/asm"
 )
 
 var (
@@ -33,4 +35,19 @@ func (f *Fault) Error() string {
 
 func (f *Fault) Unwrap() error {
 	return f.Err
+}
+
+// HelperError is the cause of a Fault when a helper call stopped the run: the helper is missing, or
+// it returned an error.
+type HelperError struct {
+	Func asm.BuiltinFunc
+	Err  error
+}
+
+func (e *HelperError) Error() string {
+	return fmt.Sprintf("%s: %v", e.Func, e.Err)
+}
+
+func (e *HelperError) Unwrap() error {
+	return e.Err
 }

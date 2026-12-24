@@ -5,7 +5,6 @@ package emu
 
 import (
 	"errors"
-	"fmt"
 	"math"
 
 	"github.com/cilium/ebpf/asm"
@@ -34,7 +33,7 @@ func (m *Machine) compute(f *frame, in *inst) error {
 	case kConst:
 		f.regs[in.dst] = uint64(in.imm)
 	case kMapPtr:
-		f.regs[in.dst] = m.handle(f.prog.maps[in.target])
+		f.regs[in.dst] = m.Handle(f.prog.maps[in.target])
 	case kMapValue:
 		addr, err := m.valueAddr(f.prog, in.target)
 		if err != nil {
@@ -128,12 +127,12 @@ func (m *Machine) callHelper(f *frame, in *inst) error {
 
 	h, ok := m.helpers[fn]
 	if !ok {
-		return fmt.Errorf("%w: %s", ErrNoHelper, fn)
+		return &HelperError{Func: fn, Err: ErrNoHelper}
 	}
 	args := [5]uint64(f.regs[1:6])
 	ret, err := h.Call(m, args)
 	if err != nil {
-		return fmt.Errorf("%s: %w", fn, err)
+		return &HelperError{Func: fn, Err: err}
 	}
 	f.regs[0] = ret
 	m.Notify(HelperCall{Func: fn, Args: args, Ret: ret})

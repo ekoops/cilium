@@ -4,19 +4,23 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/check"
 	"github.com/cilium/cilium/tools/dptrace/internal/cilium"
+	"github.com/cilium/cilium/tools/dptrace/internal/cilium/bpftest"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
+	"github.com/cilium/cilium/tools/dptrace/internal/suite"
 )
 
 func main() {
@@ -35,7 +39,7 @@ func newRootCmd() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&bpfDir, "bpf", "bpf", "directory of the compiled objects")
 
-	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir))
+	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir), bpftestCmd(&bpfDir))
 	return root
 }
 
@@ -137,6 +141,65 @@ its state directory.`,
 	}
 	c.Flags().StringVar(&name, "name", "", "instance name (default: the object name without .o)")
 	return c
+}
+
+func bpftestCmd(bpfDir *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "bpftest [object...]",
+		Short: "Run the tests of bpf/tests objects in the emulator",
+		Long: `Run the tests of bpf/tests objects in the emulator and report what each one did.
+
+The objects are file names in the --bpf directory (build them with make -C bpf/tests), all of its
+.o files when none is given. A test either passes, fails, or stops because the emulator cannot run
+it yet: the line says where. The command fails unless every test passes.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			objects, closeObjects, err := openObjects(*bpfDir)
+			if err != nil {
+				return err
+			}
+			defer closeObjects()
+
+			names, err := objectNames(objects, args)
+			if err != nil {
+				return err
+			}
+
+			var results []*suite.Object
+			for _, name := range names {
+				res, err := bpftest.Run(cmd.Context(), objects, name)
+				if err != nil {
+					return err
+				}
+				results = append(results, res)
+			}
+			if _, err := fmt.Fprint(cmd.OutOrStdout(), render.Suite(results)); err != nil {
+				return err
+			}
+
+			for _, res := range results {
+				if res.Status() != suite.Pass {
+					cmd.SilenceErrors = true // the report above says what did not pass
+					return errors.New("some tests did not pass")
+				}
+			}
+			return nil
+		},
+	}
+}
+
+// objectNames returns the objects to run: the arguments, with .o added where it is missing, or all
+// the objects in the directory.
+func objectNames(objects fs.FS, args []string) ([]string, error) {
+	if len(args) == 0 {
+		return fs.Glob(objects, "*.o")
+	}
+
+	names := make([]string, len(args))
+	for i, arg := range args {
+		names[i] = strings.TrimSuffix(arg, ".o") + ".o"
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func openObjects(dir string) (fs.FS, func(), error) {

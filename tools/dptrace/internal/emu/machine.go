@@ -156,7 +156,9 @@ func (m *Machine) enter(depth int, p *Program, pc int) {
 	m.depth = depth
 }
 
-func (m *Machine) handle(mp Map) uint64 {
+// Handle returns the pointer a program holds for mp, the same one every time. A helper that returns
+// a map, such as the lookup in a map of maps, gives a program this.
+func (m *Machine) Handle(mp Map) uint64 {
 	h, ok := m.handles[mp]
 	if !ok {
 		h = handleBase + uint64(len(m.maps))*handleStride

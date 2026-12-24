@@ -29,6 +29,7 @@ var needs = map[asm.BuiltinFunc][]state.Area{
 	asm.FnKtimeGetCoarseNs:   {state.AreaClock},
 	asm.FnKtimeGetNs:         {state.AreaClock},
 	asm.FnKtimeGetTaiNs:      {state.AreaClock},
+	asm.FnPerfEventOutput:    {state.AreaCPU},
 	asm.FnSetsockopt:         {state.AreaSockets},
 	asm.FnSkAssign:           {state.AreaSockets},
 	asm.FnSkLookupTcp:        {state.AreaSockets},

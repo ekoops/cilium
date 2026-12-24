@@ -69,8 +69,10 @@ var skbFields = []field{
 // SKBuff is the context of a TC program, a struct __sk_buff, over a packet. A member holds a value
 // only once Set or the program has given it one: reading any other fails with emu.ErrNoValue.
 type SKBuff struct {
+	mem    *emu.Memory
 	region *emu.Region
 	packet *emu.Region
+	room   []byte // the bytes of packet, from its head-room to its tail-room
 	// Offsets in the packet region: metadata starts at meta, the packet at data and ends at end.
 	meta, data, end int
 	buf             [skbSize]byte
@@ -87,7 +89,7 @@ func NewSKBuff(mem *emu.Memory, packet []byte) (*SKBuff, error) {
 		return nil, err
 	}
 
-	s := &SKBuff{packet: region}
+	s := &SKBuff{mem: mem, packet: region, room: room}
 	s.region = mem.AddContext("context", skbSize, s)
 	if err := s.SetPacket(headroom, headroom, headroom+len(packet)); err != nil {
 		return nil, err
@@ -132,13 +134,39 @@ func (s *SKBuff) Set(name string, val uint64) error {
 	return nil
 }
 
+// Get returns the value of a member that holds a number, and whether it has one.
+func (s *SKBuff) Get(name string) (uint64, bool) {
+	f, off, size := lookup(name)
+	if f == nil || size > 8 || !s.has(off, size) {
+		return 0, false
+	}
+	v, err := emu.ReadLE(s.buf[off:], size)
+	return v, err == nil
+}
+
+// Member returns where a member that holds a number sits in the context, and its size. For an
+// element of an array, such as cb[2], it is the element's.
+func Member(name string) (off, size int, ok bool) {
+	f, off, size := lookup(name)
+	return off, size, f != nil && size <= 8
+}
+
+func (s *SKBuff) has(off, size int) bool {
+	for w := off / 4; w <= (off+size-1)/4; w++ {
+		if !s.given[w] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *SKBuff) Load(off uint64, size int) (uint64, error) {
 	f, err := s.field(off, size, false)
 	if err != nil {
 		return 0, err
 	}
 	for w := off / 4; w <= (off+uint64(size)-1)/4; w++ {
-		if !s.given[w] {
+		if !s.has(int(w)*4, 4) {
 			return 0, fmt.Errorf("%w for %s", emu.ErrNoValue, f.element(int(w)*4))
 		}
 	}

@@ -64,6 +64,34 @@ func BuildDir(main string, programs []asm.Instructions) string {
 	return ""
 }
 
+// CommonDir returns the longest directory that holds every source file the programs have a line
+// record for. It does what BuildDir does for an object that has no record of its main file.
+func CommonDir(programs []asm.Instructions) string {
+	var dir string
+	found := false
+	for _, insns := range programs {
+		for i := range insns {
+			r, ok := insns[i].Source().(record)
+			if !ok || r.LineNumber() == 0 {
+				continue
+			}
+
+			d := path.Dir(r.FileName())
+			if !found {
+				dir, found = d, true
+			}
+			for dir != d && !strings.HasPrefix(d, dir+"/") {
+				parent := path.Dir(dir)
+				if parent == dir {
+					break
+				}
+				dir = parent
+			}
+		}
+	}
+	return dir
+}
+
 func newLine(r record, dir string) Line {
 	if r.LineNumber() == 0 {
 		return Line{}

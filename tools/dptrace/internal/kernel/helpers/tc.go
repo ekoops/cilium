@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of Cilium
+
+package helpers
+
+import (
+	"encoding/binary"
+	"fmt"
+
+	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
+)
+
+const (
+	flagRecomputeCSum  = 1 // BPF_F_RECOMPUTE_CSUM
+	flagInvalidateHash = 2 // BPF_F_INVALIDATE_HASH
+
+	ethHeaderLen = 14
+	maxSKBLen    = 16384 - 320 // BPF_SKB_MAX_LEN: four pages less the skb_shared_info
+
+	packetOtherHost = 3 // PACKET_OTHERHOST, the last type bpf_skb_change_type allows
+)
+
+// tcHelpers are the helpers that work on the packet of one TC run.
+type tcHelpers struct {
+	skb *progtype.SKBuff
+}
+
+func (t *tcHelpers) context(ptr uint64) error {
+	if ptr != t.skb.Addr() {
+		return fmt.Errorf("%w: %#x is not the context", emu.ErrBadAccess, ptr)
+	}
+	return nil
+}
+
+func (t *tcHelpers) loadBytes(m *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	dst, err := readMem(m, args[2], uint64(uint32(args[3])))
+	if err != nil {
+		return 0, err
+	}
+
+	pkt, off := t.skb.Packet(), uint64(uint32(args[1]))
+	if off > uint64(len(pkt)) || uint64(len(dst)) > uint64(len(pkt))-off {
+		clear(dst)
+		return emu.EFAULT.Ret(), nil
+	}
+	copy(dst, pkt[off:])
+	return 0, nil
+}
+
+func (t *tcHelpers) storeBytes(m *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	flags := args[4]
+	if flags&^(flagRecomputeCSum|flagInvalidateHash) != 0 {
+		return emu.EINVAL.Ret(), nil
+	}
+	src, err := readMem(m, args[2], uint64(uint32(args[3])))
+	if err != nil {
+		return 0, err
+	}
+
+	pkt, off := t.skb.Packet(), uint64(uint32(args[1]))
+	if off > uint64(len(pkt)) || uint64(len(src)) > uint64(len(pkt))-off {
+		return emu.EFAULT.Ret(), nil
+	}
+	copy(pkt[off:], src)
+
+	if flags&flagInvalidateHash != 0 {
+		return 0, t.skb.Set("hash", 0)
+	}
+	return 0, nil
+}
+
+// pullData has nothing to do: the packet is linear. It only refuses a length the packet does not
+// have.
+func (t *tcHelpers) pullData(_ *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	if uint64(uint32(args[1])) > uint64(len(t.skb.Packet())) {
+		return emu.ENOMEM.Ret(), nil
+	}
+	return 0, nil
+}
+
+func (t *tcHelpers) changeTail(_ *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+
+	length, flags := uint64(uint32(args[1])), args[2]
+	if flags != 0 || length > maxSKBLen || length < ethHeaderLen {
+		return emu.EINVAL.Ret(), nil
+	}
+	return 0, t.skb.ChangeTail(int(length))
+}
+
+func (t *tcHelpers) changeType(_ *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+
+	cur, err := t.get("pkt_type")
+	if err != nil {
+		return 0, err
+	}
+	if cur > packetOtherHost || uint64(uint32(args[1])) > packetOtherHost {
+		return emu.EINVAL.Ret(), nil
+	}
+	return 0, t.skb.Set("pkt_type", uint64(uint32(args[1])))
+}
+
+// get returns a member of the context that the run must have given a value.
+func (t *tcHelpers) get(name string) (uint64, error) {
+	v, ok := t.skb.Get(name)
+	if !ok {
+		return 0, fmt.Errorf("%w for %s", emu.ErrNoValue, name)
+	}
+	return v, nil
+}
+
+// csumField returns the 2 bytes of the checksum at an offset of the packet, or the error number the
+// helpers give for an offset that is odd or out of the packet.
+func (t *tcHelpers) csumField(offset uint64) ([]byte, uint64, bool) {
+	pkt := t.skb.Packet()
+	if offset > 0xffff || offset&1 != 0 || offset+2 > uint64(len(pkt)) {
+		return nil, emu.EFAULT.Ret(), false
+	}
+	return pkt[offset : offset+2], 0, true
+}
+
+func (t *tcHelpers) l3CSumReplace(_ *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	if args[4]&^flagHdrFieldMask != 0 {
+		return emu.EINVAL.Ret(), nil
+	}
+
+	field, ret, ok := t.csumField(uint64(uint32(args[1])))
+	if !ok {
+		return ret, nil
+	}
+	ret, _ = replaceCSum(field, args[2], args[3], args[4])
+	return ret, nil
+}
+
+func (t *tcHelpers) l4CSumReplace(_ *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	flags := args[4]
+	if flags&^(flagMarkMangled0|flagMarkEnforce|flagPseudoHdr|flagHdrFieldMask) != 0 {
+		return emu.EINVAL.Ret(), nil
+	}
+
+	field, ret, ok := t.csumField(uint64(uint32(args[1])))
+	if !ok {
+		return ret, nil
+	}
+	mangled0 := flags&flagMarkMangled0 != 0
+	if mangled0 && flags&flagMarkEnforce == 0 && binary.LittleEndian.Uint16(field) == 0 {
+		return 0, nil
+	}
+
+	if ret, ok = replaceCSum(field, args[2], args[3], flags); !ok {
+		return ret, nil
+	}
+	if mangled0 && binary.LittleEndian.Uint16(field) == 0 {
+		binary.LittleEndian.PutUint16(field, checksumMangled0)
+	}
+	return 0, nil
+}
+
+// csumUpdate has nothing to update: only a packet with a complete checksum, which a test run does
+// not have, keeps one in the skb.
+func (t *tcHelpers) csumUpdate(_ *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	return emu.ENOENT.Ret(), nil
+}
