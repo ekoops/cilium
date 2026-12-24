@@ -12,7 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cilium/cilium/tools/dptrace/internal/check"
 	"github.com/cilium/cilium/tools/dptrace/internal/cilium"
+	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 )
@@ -33,7 +35,7 @@ func newRootCmd() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&bpfDir, "bpf", "bpf", "directory of the compiled objects")
 
-	root.AddCommand(graphCmd(&bpfDir), importCmd(&bpfDir))
+	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir))
 	return root
 }
 
@@ -43,22 +45,7 @@ func graphCmd(bpfDir *string) *cobra.Command {
 		Short: "Show the programs reachable under the config and the tail calls between them",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			data, err := os.ReadFile(args[0])
-			if err != nil {
-				return err
-			}
-			sc, err := scenario.Parse(data)
-			if err != nil {
-				return err
-			}
-
-			objects, closeObjects, err := openObjects(*bpfDir)
-			if err != nil {
-				return err
-			}
-			defer closeObjects()
-
-			g, err := cilium.Graph(objects, sc)
+			_, g, err := loadGraph(*bpfDir, args[0])
 			if err != nil {
 				return err
 			}
@@ -66,6 +53,45 @@ func graphCmd(bpfDir *string) *cobra.Command {
 			return err
 		},
 	}
+}
+
+func checkCmd(bpfDir *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "check <scenario.yaml>",
+		Short: "List the helpers the programs call and the kernel state they read",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sc, g, err := loadGraph(*bpfDir, args[0])
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), render.Check(check.Run(sc.Kernel, g)))
+			return err
+		},
+	}
+}
+
+func loadGraph(bpfDir, scenarioPath string) (*scenario.Scenario, *graph.Graph, error) {
+	data, err := os.ReadFile(scenarioPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	sc, err := scenario.Parse(data)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	objects, closeObjects, err := openObjects(bpfDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer closeObjects()
+
+	g, err := cilium.Graph(objects, sc)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sc, g, nil
 }
 
 func importCmd(bpfDir *string) *cobra.Command {

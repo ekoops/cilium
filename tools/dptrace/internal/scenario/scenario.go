@@ -12,11 +12,14 @@ import (
 	"strconv"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 )
 
 // Config values, in NodeConfig and in Instance.Config, are given by variable name: a bool, an
 // integer (json.Number) or the hex bytes of the variable (string).
 type Scenario struct {
+	Kernel     *state.Kernel  `json:"kernel,omitempty"`
 	NodeConfig map[string]any `json:"node_config,omitempty"` // for every instance
 	Instances  []Instance     `json:"instances"`
 }
@@ -50,6 +53,9 @@ func (s *Scenario) Marshal() ([]byte, error) {
 
 func (s *Scenario) Validate() error {
 	errs := checkConfig("node_config", s.NodeConfig)
+	if s.Kernel != nil {
+		errs = append(errs, s.Kernel.Validate())
+	}
 	if len(s.Instances) == 0 {
 		errs = append(errs, errors.New("no instances"))
 	}

@@ -23,16 +23,21 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
 )
 
-// graphCPUs doesn't change which code is reachable. A fixed value keeps the result independent of
-// the host.
-const graphCPUs = 1
+// possibleCPUs sizes the per-CPU data. The count doesn't change which code is reachable, so a
+// scenario without kernel.cpus gets one CPU, which keeps the result independent of the host.
+func possibleCPUs(sc *scenario.Scenario) int {
+	if sc.Kernel != nil && sc.Kernel.CPUs > 0 {
+		return sc.Kernel.CPUs
+	}
+	return 1
+}
 
 // Graph prepares every instance the way the loader would and returns the programs that stay, with
-// the tail calls that can run under the instance's config.
+// the tail calls and helper calls that can run under the instance's config.
 func Graph(objects fs.FS, sc *scenario.Scenario) (*graph.Graph, error) {
 	g := &graph.Graph{}
 	for _, in := range sc.Instances {
-		inst, err := instanceGraph(objects, sc.NodeConfig, in)
+		inst, err := instanceGraph(objects, sc, in)
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
@@ -43,18 +48,18 @@ func Graph(objects fs.FS, sc *scenario.Scenario) (*graph.Graph, error) {
 
 func instanceGraph(
 	objects fs.FS,
-	node map[string]any,
+	sc *scenario.Scenario,
 	in scenario.Instance,
 ) (graph.Instance, error) {
 	spec, err := loadSpec(objects, in.Object)
 	if err != nil {
 		return graph.Instance{}, err
 	}
-	if err := applyConfig(spec, node, in.Config); err != nil {
+	if err := applyConfig(spec, sc.NodeConfig, in.Config); err != nil {
 		return graph.Instance{}, err
 	}
 
-	opts := &bpf.CollectionOptions{PossibleCPUs: graphCPUs}
+	opts := &bpf.CollectionOptions{PossibleCPUs: possibleCPUs(sc)}
 	prepared, err := bpf.PrepareCollection(slog.New(slog.DiscardHandler), spec, opts)
 	if err != nil {
 		return graph.Instance{}, fmt.Errorf("preparing object: %w", err)
@@ -98,13 +103,18 @@ func programs(spec *ebpf.CollectionSpec, object string) ([]graph.Program, error)
 			return nil, fmt.Errorf("program %s: %w", name, err)
 		}
 
-		p := graph.Program{Name: name, Section: prog.SectionName, Insns: len(prog.Instructions)}
+		p := graph.Program{
+			Name:    name,
+			Section: prog.SectionName,
+			Type:    prog.Type,
+			Insns:   len(prog.Instructions),
+		}
 		if slot, ok := slots[name]; ok {
 			p.Slot = &slot
 		}
 		lines := source.Lines(prog.Instructions, dir)
 		p.Start = lines[0]
-		p.LiveInsns, p.Calls = liveCalls(reach, targets, lines)
+		p.LiveInsns, p.Calls, p.Helpers = liveCalls(reach, targets, lines)
 		out = append(out, p)
 	}
 
@@ -147,11 +157,12 @@ func liveCalls(
 	reach *analyze.Reachable,
 	targets map[uint32]string,
 	lines []source.Line,
-) (int, []graph.Call) {
+) (int, []graph.Call, []graph.HelperCall) {
 	var (
-		live  int
-		calls []graph.Call
-		seen  = make(map[tailCall]bool)
+		live    int
+		calls   []graph.Call
+		helpers []graph.HelperCall
+		seen    = make(map[tailCall]bool)
 	)
 	for it, isLive := range reach.Instructions() {
 		if !isLive {
@@ -159,6 +170,12 @@ func liveCalls(
 		}
 		live++
 
+		if ins := it.Instruction(); ins.IsBuiltinCall() {
+			helpers = append(helpers, graph.HelperCall{
+				Helper: asm.BuiltinFunc(ins.Constant),
+				At:     lines[it.InstructionIndex()],
+			})
+		}
 		if tc, ok := tailCallAt(it); ok && !seen[tc] {
 			seen[tc] = true
 			call := tc.call(targets)
@@ -166,7 +183,7 @@ func liveCalls(
 			calls = append(calls, call)
 		}
 	}
-	return live, calls
+	return live, calls, helpers
 }
 
 // removed lists the programs the loader dropped from the object.
