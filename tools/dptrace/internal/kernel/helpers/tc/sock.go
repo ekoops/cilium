@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-package helpers
+package tc
 
 import (
 	"fmt"
 	"math"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
-	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 )
 
 const (
@@ -23,7 +22,8 @@ func (t *tcHelpers) lookupSocket(_ *emu.Machine, args [5]uint64) (uint64, error)
 	if err := t.context(args[0]); err != nil {
 		return 0, err
 	}
-	if err := t.k.need(state.AreaSockets); err != nil {
+	listed, err := t.k.HasSockets()
+	if err != nil {
 		return 0, err
 	}
 
@@ -34,7 +34,7 @@ func (t *tcHelpers) lookupSocket(_ *emu.Machine, args [5]uint64) (uint64, error)
 	if int32(netns) >= 0 && netns > math.MaxInt32 {
 		return 0, nil
 	}
-	if len(t.k.state.Sockets) > 0 {
+	if listed {
 		return 0, fmt.Errorf("%w: a lookup among the sockets of the scenario", emu.ErrNotModelled)
 	}
 	return 0, nil
@@ -65,11 +65,12 @@ func (t *tcHelpers) getSocketCookie(_ *emu.Machine, args [5]uint64) (uint64, err
 	if err := t.context(args[0]); err != nil {
 		return 0, err
 	}
-	if err := t.k.need(state.AreaSockets); err != nil {
-		return 0, err
-	}
 	if t.cookie == 0 {
-		t.cookie = t.k.nextSocketCookie()
+		cookie, err := t.k.NextSocketCookie()
+		if err != nil {
+			return 0, err
+		}
+		t.cookie = cookie
 	}
 	return t.cookie, nil
 }

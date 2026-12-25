@@ -21,7 +21,7 @@ const (
 // the only thing a program sees is the result: the length of the message. The format is checked as
 // bpf_bprintf_prepare checks it, and a conversion that has to print a pointer stops the run.
 func tracePrintk(m *emu.Machine, args [5]uint64) (uint64, error) {
-	format, err := readMem(m, args[0], uint64(uint32(args[1])))
+	format, err := ReadMem(m, args[0], uint64(uint32(args[1])))
 	if err != nil {
 		return 0, err
 	}

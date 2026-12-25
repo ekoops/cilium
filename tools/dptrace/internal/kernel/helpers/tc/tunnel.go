@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-package helpers
+package tc
 
 import (
 	"encoding/binary"
@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 )
 
 const (
@@ -67,7 +68,7 @@ func (t *tcHelpers) getTunnelKey(m *emu.Machine, args [5]uint64) (uint64, error)
 		return 0, err
 	}
 	size, flags := uint64(uint32(args[2])), args[3]
-	to, err := readMem(m, args[1], size)
+	to, err := helpers.ReadMem(m, args[1], size)
 	if err != nil {
 		return 0, err
 	}
@@ -117,7 +118,7 @@ func (t *tcHelpers) setTunnelKey(m *emu.Machine, args [5]uint64) (uint64, error)
 	default:
 		return emu.EINVAL.Ret(), nil
 	}
-	from, err := readMem(m, args[1], size)
+	from, err := helpers.ReadMem(m, args[1], size)
 	if err != nil {
 		return 0, err
 	}
@@ -149,7 +150,7 @@ func (t *tcHelpers) getTunnelOpt(m *emu.Machine, args [5]uint64) (uint64, error)
 		return 0, err
 	}
 	size := uint64(uint32(args[2]))
-	to, err := readMem(m, args[1], size)
+	to, err := helpers.ReadMem(m, args[1], size)
 	if err != nil {
 		return 0, err
 	}
@@ -179,7 +180,7 @@ func (t *tcHelpers) setTunnelOpt(m *emu.Machine, args [5]uint64) (uint64, error)
 	case size > maxTunnelOpts:
 		return emu.ENOMEM.Ret(), nil
 	}
-	from, err := readMem(m, args[1], size)
+	from, err := helpers.ReadMem(m, args[1], size)
 	if err != nil {
 		return 0, err
 	}

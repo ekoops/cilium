@@ -41,26 +41,31 @@ const (
 	fibOffDMAC    = 58
 
 	tableMain  = 254   // RT_TABLE_MAIN
-	vlanHdrLen = 4     // VLAN_HLEN
 	ipv4MaxMTU = 65535 // IP_MAX_MTU
 	ipv6MinMTU = 1280  // IPV6_MIN_MTU
 
 	ipv6RouteMetric = 1024 // IP6_RT_PRIO_USER, the metric of a route added without one
+
+	afInet  = 2  // AF_INET
+	afInet6 = 10 // AF_INET6
 )
 
-// fibLookup is bpf_skb_fib_lookup over the devices, routes and neighbors of the scenario. It
-// follows bpf_ipv4_fib_lookup and bpf_ipv6_fib_lookup of kernel v6.12 as far as the model goes: the
-// main table is the only one, every route is a unicast route with the metric a route gets when none
-// is given, and every device is an Ethernet device that is up.
-func (t *tcHelpers) fibLookup(m *emu.Machine, args [5]uint64) (uint64, error) {
-	if err := t.context(args[0]); err != nil {
-		return 0, err
-	}
+// FIBLookup is bpf_skb_fib_lookup over the devices, routes and neighbors of the scenario, for the
+// program whose context the caller has checked. It follows bpf_ipv4_fib_lookup and
+// bpf_ipv6_fib_lookup of kernel v6.12 as far as the model goes: the main table is the only one,
+// every route is a unicast route with the metric a route gets when none is given, and every device
+// is an Ethernet device that is up. Without a length from the program, the kernel checks the skb
+// against the device the route leaves by: forwardable says whether it passes.
+func (k *Kernel) FIBLookup(
+	m *emu.Machine,
+	args [5]uint64,
+	forwardable func(out state.Device) (bool, error),
+) (uint64, error) {
 	flags := uint32(args[3])
 	if uint64(int64(int32(args[2]))) < fibParamsLen || flags&^fibMask != 0 {
 		return emu.EINVAL.Ret(), nil
 	}
-	p, err := readMem(m, args[1], fibParamsLen)
+	p, err := ReadMem(m, args[1], fibParamsLen)
 	if err != nil {
 		return 0, err
 	}
@@ -74,32 +79,28 @@ func (t *tcHelpers) fibLookup(m *emu.Machine, args [5]uint64) (uint64, error) {
 	}
 
 	checkMTU := binary.LittleEndian.Uint16(p[fibOffTotLen:]) != 0
-	ret, err := t.fib(p, flags, family == afInet6, checkMTU)
+	ret, err := k.fib(p, flags, family == afInet6, checkMTU)
 	if err != nil || ret != fibSuccess || checkMTU {
 		return ret, err
 	}
 
-	// Without a length from the program, the kernel checks the skb against the device it found.
-	out, ok := t.k.deviceByIfindex(binary.LittleEndian.Uint32(p[fibOffIfindex:]))
+	out, ok := k.deviceByIfindex(binary.LittleEndian.Uint32(p[fibOffIfindex:]))
 	if !ok {
 		return 0, fmt.Errorf("fib_lookup returned the unknown ifindex %d",
 			binary.LittleEndian.Uint32(p[fibOffIfindex:]))
 	}
-	if t.skb.Len() > out.MTU+ethHeaderLen+vlanHdrLen {
-		gso, err := t.get("gso_size")
-		if err != nil {
-			return 0, err
-		}
-		if gso == 0 {
-			ret = fibFragNeeded
-		}
+	fits, err := forwardable(out)
+	if err != nil {
+		return 0, err
+	}
+	if !fits {
+		ret = fibFragNeeded
 	}
 	binary.LittleEndian.PutUint16(p[fibOffTotLen:], uint16(out.MTU))
 	return ret, nil
 }
 
-func (t *tcHelpers) fib(p []byte, flags uint32, v6, checkMTU bool) (uint64, error) {
-	k := t.k
+func (k *Kernel) fib(p []byte, flags uint32, v6, checkMTU bool) (uint64, error) {
 	src, dst := addrAt(p[fibOffSrc:], v6), addrAt(p[fibOffDst:], v6)
 	if v6 && (needStrict(src) || needStrict(dst)) {
 		return fibNotFwded, nil

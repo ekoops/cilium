@@ -52,7 +52,7 @@ func mapAndKey(m *emu.Machine, mapPtr, keyPtr uint64) (emu.Map, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	key, err := readMem(m, keyPtr, uint64(mp.Info().KeySize))
+	key, err := ReadMem(m, keyPtr, uint64(mp.Info().KeySize))
 	return mp, key, err
 }
 
@@ -103,11 +103,11 @@ func mapUpdate(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	value, err := readMem(m, args[2], uint64(mp.Info().ValueSize))
+	value, err := ReadMem(m, args[2], uint64(mp.Info().ValueSize))
 	if err != nil {
 		return 0, err
 	}
-	return errnoResult(mp.Update(key, value, args[3]))
+	return ErrnoResult(mp.Update(key, value, args[3]))
 }
 
 func mapDelete(m *emu.Machine, args [5]uint64) (uint64, error) {
@@ -115,7 +115,7 @@ func mapDelete(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return errnoResult(mp.Delete(key))
+	return ErrnoResult(mp.Delete(key))
 }
 
 // perfEventOutput reports the sample to the observer. The kernel puts it in the buffer of a CPU,
@@ -145,7 +145,7 @@ func (k *Kernel) perfEventOutput(m *emu.Machine, args [5]uint64) (uint64, error)
 		return emu.E2BIG.Ret(), nil
 	}
 
-	data, err := readMem(m, args[3], args[4])
+	data, err := ReadMem(m, args[3], args[4])
 	if err != nil {
 		return 0, err
 	}

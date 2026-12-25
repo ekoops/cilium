@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-package helpers
+package tc
 
 import (
 	"fmt"
 	"math/bits"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 )
 
 const (
@@ -162,7 +163,7 @@ func (t *tcHelpers) netGrow(off, n int, flags uint64, proto uint16) (uint64, err
 	}
 
 	if err := t.skb.PushRoom(off, n); err != nil {
-		return errnoResult(err)
+		return helpers.ErrnoResult(err)
 	}
 	if !encap {
 		return 0, nil
@@ -192,7 +193,7 @@ func (t *tcHelpers) netShrink(off, n int, flags uint64, proto uint16) (uint64, e
 		return emu.EINVAL.Ret(), nil
 	}
 	if err := t.skb.PopRoom(off, n); err != nil {
-		return errnoResult(err)
+		return helpers.ErrnoResult(err)
 	}
 
 	switch {
@@ -222,7 +223,7 @@ func (t *tcHelpers) changeHead(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if flags != 0 || length+room > maxSKBLen || length+room < length {
 		return emu.EINVAL.Ret(), nil
 	}
-	return errnoResult(t.skb.PushHead(int(room)))
+	return helpers.ErrnoResult(t.skb.PushHead(int(room)))
 }
 
 // changeProto is bpf_skb_change_proto: it makes or removes the room the other header needs, and
@@ -255,7 +256,7 @@ func (t *tcHelpers) changeProto(_ *emu.Machine, args [5]uint64) (uint64, error) 
 		return emu.ENOTSUPP.Ret(), nil
 	}
 	if err != nil {
-		return errnoResult(err)
+		return helpers.ErrnoResult(err)
 	}
 
 	t.skb.ClearHash()

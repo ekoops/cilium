@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-package helpers
+// Package tc implements the helpers that work on the packet of a TC program.
+package tc
 
 import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/cilium/ebpf/asm"
+
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
 )
 
@@ -21,9 +25,42 @@ const (
 	packetOtherHost = 3 // PACKET_OTHERHOST, the last type bpf_skb_change_type allows
 )
 
+// Helpers returns the helpers every program type may call and those that work on the packet of a TC
+// program, the skb.
+func Helpers(k *helpers.Kernel, skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
+	h := k.Common()
+	t := &tcHelpers{k: k, skb: skb}
+	h[asm.FnSkbLoadBytes] = emu.HelperFunc(t.loadBytes)
+	h[asm.FnSkbStoreBytes] = emu.HelperFunc(t.storeBytes)
+	h[asm.FnSkbPullData] = emu.HelperFunc(t.pullData)
+	h[asm.FnSkbChangeTail] = emu.HelperFunc(t.changeTail)
+	h[asm.FnSkbChangeType] = emu.HelperFunc(t.changeType)
+	h[asm.FnL3CsumReplace] = emu.HelperFunc(t.l3CSumReplace)
+	h[asm.FnL4CsumReplace] = emu.HelperFunc(t.l4CSumReplace)
+	h[asm.FnCsumUpdate] = emu.HelperFunc(t.csumUpdate)
+	h[asm.FnSkbAdjustRoom] = emu.HelperFunc(t.adjustRoom)
+	h[asm.FnSkbChangeHead] = emu.HelperFunc(t.changeHead)
+	h[asm.FnSkbChangeProto] = emu.HelperFunc(t.changeProto)
+	h[asm.FnGetHashRecalc] = emu.HelperFunc(t.getHashRecalc)
+	h[asm.FnRedirect] = emu.HelperFunc(tcRedirect)
+	h[asm.FnRedirectPeer] = emu.HelperFunc(tcRedirectPeer)
+	h[asm.FnRedirectNeigh] = emu.HelperFunc(tcRedirectNeigh)
+	h[asm.FnSkbGetTunnelKey] = emu.HelperFunc(t.getTunnelKey)
+	h[asm.FnSkbSetTunnelKey] = emu.HelperFunc(t.setTunnelKey)
+	h[asm.FnSkbGetTunnelOpt] = emu.HelperFunc(t.getTunnelOpt)
+	h[asm.FnSkbSetTunnelOpt] = emu.HelperFunc(t.setTunnelOpt)
+	h[asm.FnFibLookup] = emu.HelperFunc(t.fibLookup)
+	h[asm.FnSkcLookupTcp] = emu.HelperFunc(t.lookupSocket)
+	h[asm.FnSkLookupUdp] = emu.HelperFunc(t.lookupSocket)
+	h[asm.FnSkAssign] = emu.HelperFunc(t.skAssign)
+	h[asm.FnSkRelease] = emu.HelperFunc(skRelease)
+	h[asm.FnGetSocketCookie] = emu.HelperFunc(t.getSocketCookie)
+	return h
+}
+
 // tcHelpers are the helpers that work on the packet of one TC run.
 type tcHelpers struct {
-	k      *Kernel
+	k      *helpers.Kernel
 	skb    *progtype.SKBuff
 	tunnel *tunnelInfo // the metadata of the skb, once a program has set a tunnel key
 	cookie uint64      // the cookie of the socket the skb belongs to, once a program has asked
@@ -40,7 +77,7 @@ func (t *tcHelpers) loadBytes(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if err := t.context(args[0]); err != nil {
 		return 0, err
 	}
-	dst, err := readMem(m, args[2], uint64(uint32(args[3])))
+	dst, err := helpers.ReadMem(m, args[2], uint64(uint32(args[3])))
 	if err != nil {
 		return 0, err
 	}
@@ -62,7 +99,7 @@ func (t *tcHelpers) storeBytes(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if flags&^(flagRecomputeCSum|flagInvalidateHash) != 0 {
 		return emu.EINVAL.Ret(), nil
 	}
-	src, err := readMem(m, args[2], uint64(uint32(args[3])))
+	src, err := helpers.ReadMem(m, args[2], uint64(uint32(args[3])))
 	if err != nil {
 		return 0, err
 	}

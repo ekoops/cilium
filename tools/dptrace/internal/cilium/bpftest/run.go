@@ -26,6 +26,8 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/tc"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/testrun"
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
@@ -258,7 +260,7 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 	switch r.types[name] {
 	case ebpf.SchedCLS, ebpf.SchedACT:
 		out, err = testrun.RunTC(ctx, testrun.Config{
-			Helpers:  r.kernel.TC,
+			Helpers:  r.tcHelpers,
 			Observer: r.watch,
 			MaxSteps: maxSteps,
 		}, prog, testrun.Input{Data: data, Ctx: tcCtx})
@@ -271,4 +273,8 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 			r.coll.Unlinked[r.watch.hit])
 	}
 	return out, err
+}
+
+func (r *runner) tcHelpers(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
+	return tc.Helpers(r.kernel, skb)
 }

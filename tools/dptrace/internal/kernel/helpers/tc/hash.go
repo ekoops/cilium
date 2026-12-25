@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-package helpers
+package tc
 
 import (
 	"bytes"
@@ -9,7 +9,6 @@ import (
 	"hash/fnv"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
-	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 )
 
 const (
@@ -47,7 +46,8 @@ func (t *tcHelpers) getHashRecalc(_ *emu.Machine, args [5]uint64) (uint64, error
 		return uint64(hash), nil
 	}
 
-	if err := t.k.need(state.AreaRandom); err != nil {
+	seed, err := t.k.RandomSeed()
+	if err != nil {
 		return 0, err
 	}
 	proto, err := t.protocol()
@@ -56,7 +56,7 @@ func (t *tcHelpers) getHashRecalc(_ *emu.Machine, args [5]uint64) (uint64, error
 	}
 
 	pkt := t.skb.Packet()
-	hash := flowHash(t.k.state.Random.Seed, pkt[min(t.skb.NetworkOffset(), len(pkt)):], proto)
+	hash := flowHash(seed, pkt[min(t.skb.NetworkOffset(), len(pkt)):], proto)
 	t.skb.SetHash(hash)
 	return uint64(hash), nil
 }
