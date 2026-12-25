@@ -10,29 +10,35 @@ import "strconv"
 type Errno int
 
 const (
-	ENOENT     Errno = 2
-	E2BIG      Errno = 7
-	ENOMEM     Errno = 12
-	EFAULT     Errno = 14
-	EEXIST     Errno = 17
-	ENODEV     Errno = 19
-	EINVAL     Errno = 22
-	ENOSPC     Errno = 28
-	ENOTSUPP   Errno = 524
-	EOPNOTSUPP Errno = 95
+	ENOENT       Errno = 2
+	E2BIG        Errno = 7
+	ENOMEM       Errno = 12
+	EFAULT       Errno = 14
+	EEXIST       Errno = 17
+	ENODEV       Errno = 19
+	EINVAL       Errno = 22
+	ENOSPC       Errno = 28
+	EPROTO       Errno = 71
+	EOPNOTSUPP   Errno = 95
+	EAFNOSUPPORT Errno = 97
+	EALREADY     Errno = 114
+	ENOTSUPP     Errno = 524
 )
 
 var errnoNames = map[Errno]string{
-	ENOENT:     "ENOENT",
-	E2BIG:      "E2BIG",
-	ENOMEM:     "ENOMEM",
-	EFAULT:     "EFAULT",
-	EEXIST:     "EEXIST",
-	ENODEV:     "ENODEV",
-	EINVAL:     "EINVAL",
-	ENOSPC:     "ENOSPC",
-	ENOTSUPP:   "ENOTSUPP",
-	EOPNOTSUPP: "EOPNOTSUPP",
+	ENOENT:       "ENOENT",
+	E2BIG:        "E2BIG",
+	ENOMEM:       "ENOMEM",
+	EFAULT:       "EFAULT",
+	EEXIST:       "EEXIST",
+	ENODEV:       "ENODEV",
+	EINVAL:       "EINVAL",
+	ENOSPC:       "ENOSPC",
+	EPROTO:       "EPROTO",
+	EOPNOTSUPP:   "EOPNOTSUPP",
+	EAFNOSUPPORT: "EAFNOSUPPORT",
+	EALREADY:     "EALREADY",
+	ENOTSUPP:     "ENOTSUPP",
 }
 
 func (e Errno) Error() string {

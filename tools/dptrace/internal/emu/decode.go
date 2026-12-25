@@ -18,6 +18,7 @@ const (
 	kConst
 	kMapPtr
 	kMapValue
+	kFuncPtr
 	kLoad
 	kStoreImm
 	kStoreReg
@@ -41,7 +42,7 @@ type inst struct {
 	op     uint32
 	off    int16
 	imm    int64
-	target int // the instruction a jump or call goes to, or the index in Program.maps
+	target int // the instruction a jump, call or function pointer goes to, or a Program.maps index
 }
 
 // decode accepts the -mcpu=v3 instruction set without LD_ABS, LD_IND and kfunc calls: the shipped
@@ -59,7 +60,7 @@ func (l *linker) decode(i int) (inst, error) {
 	case asm.JumpClass, asm.Jump32Class:
 		return l.decodeJump(i, in, ins)
 	case asm.LdClass:
-		return l.decodeLoadImm(in, ins)
+		return l.decodeLoadImm(i, in, ins)
 	default:
 		return decodeMem(in, ins)
 	}
@@ -127,7 +128,7 @@ func (l *linker) decodeJump(i int, in inst, ins *asm.Instruction) (inst, error) 
 	return in, err
 }
 
-func (l *linker) decodeLoadImm(in inst, ins *asm.Instruction) (inst, error) {
+func (l *linker) decodeLoadImm(i int, in inst, ins *asm.Instruction) (inst, error) {
 	if !ins.OpCode.IsDWordLoad() {
 		return inst{}, unsupported(ins)
 	}
@@ -141,7 +142,10 @@ func (l *linker) decodeLoadImm(in inst, ins *asm.Instruction) (inst, error) {
 	case asm.PseudoMapValue:
 		in.kind, in.imm = kMapValue, int64(uint64(ins.Constant)>>32)
 	case asm.PseudoFunc:
-		return inst{}, fmt.Errorf("function pointer: %w", ErrUnsupported)
+		in.kind = kFuncPtr
+		var err error
+		in.target, err = l.target(i, ins, int64(int32(ins.Constant)))
+		return in, err
 	default:
 		return inst{}, unsupported(ins)
 	}

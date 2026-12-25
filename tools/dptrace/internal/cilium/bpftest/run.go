@@ -38,6 +38,10 @@ const (
 	// run takes, and for TC a zeroed context of 256 bytes, more than a struct __sk_buff.
 	dataSize      = 4096 - 256 - 320
 	tcContextSize = 256
+
+	// A test may call bpf_loop millions of times: the port allocation test of bpf_nat_tests takes
+	// about 70 million steps, and the emulator's default stops a run at 10 million.
+	maxSteps = 1 << 30
 )
 
 var testSection = regexp.MustCompile(`[^/]+/test/([^/]+)/((?:check)|(?:setup)|(?:pktgen))`)
@@ -187,6 +191,8 @@ func kernelOfTests() *state.Kernel {
 		Routes:    []state.Route{},
 		Neighbors: []state.Neighbor{},
 		Sockets:   []state.Socket{},
+
+		Forwarding: &state.Forwarding{},
 	}
 }
 
@@ -254,6 +260,7 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 		out, err = testrun.RunTC(ctx, testrun.Config{
 			Helpers:  r.kernel.TC,
 			Observer: r.watch,
+			MaxSteps: maxSteps,
 		}, prog, testrun.Input{Data: data, Ctx: tcCtx})
 	default:
 		err = fmt.Errorf("program %s: %s programs are not supported yet", name, r.types[name])

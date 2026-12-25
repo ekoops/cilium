@@ -19,6 +19,7 @@ var (
 	ErrTailCallLimit = errors.New("tail call limit reached")
 	ErrEmptySlot     = errors.New("no program in the slot")
 	ErrNoValue       = errors.New("no value given")
+	ErrNotModelled   = errors.New("not modelled")
 )
 
 // Fault is the error of a run that stopped early. Index is the instruction in the program's

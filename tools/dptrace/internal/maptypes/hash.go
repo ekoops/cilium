@@ -62,6 +62,23 @@ func (h *Hash) LookupCPU(key []byte, cpu uint32) ([]byte, bool) {
 	return el.Value.(*entry).values[cpu], true
 }
 
+// Each calls f for every element, with its key and its value for the current CPU, until f returns
+// true. It does not count as a use of an element. An element that f removes before the walk reaches
+// it is skipped, and one that f adds is not visited.
+func (h *Hash) Each(f func(key, value []byte) bool) {
+	elems := make([]*list.Element, 0, len(h.items))
+	for el := h.order.Front(); el != nil; el = el.Next() {
+		elems = append(elems, el)
+	}
+
+	for _, el := range elems {
+		e := el.Value.(*entry)
+		if h.items[e.key] == el && f([]byte(e.key), e.values[h.cpu]) {
+			return
+		}
+	}
+}
+
 func (h *Hash) Update(key, value []byte, flags uint64) error {
 	if err := checkFlags(flags); err != nil {
 		return err

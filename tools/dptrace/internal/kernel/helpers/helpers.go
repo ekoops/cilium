@@ -14,7 +14,8 @@ import (
 )
 
 var needs = map[asm.BuiltinFunc][]state.Area{
-	asm.FnFibLookup:          {state.AreaDevices, state.AreaRoutes, state.AreaNeighbors},
+	asm.FnFibLookup: {state.AreaDevices, state.AreaForwarding, state.AreaRoutes,
+		state.AreaNeighbors},
 	asm.FnGetCgroupClassid:   {state.AreaCgroup},
 	asm.FnGetCurrentCgroupId: {state.AreaCgroup},
 	asm.FnGetHashRecalc:      {state.AreaRandom},

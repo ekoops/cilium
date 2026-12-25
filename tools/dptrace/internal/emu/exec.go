@@ -15,7 +15,7 @@ const atomicFetch asm.AtomicOp = 0x100
 // exec runs one instruction and reports whether the program has exited.
 func (m *Machine) exec(f *frame, in *inst) (bool, error) {
 	switch in.kind {
-	case kALU64, kALU32, kSwap, kConst, kMapPtr, kMapValue:
+	case kALU64, kALU32, kSwap, kConst, kMapPtr, kMapValue, kFuncPtr:
 		return false, m.compute(f, in)
 	case kLoad, kStoreImm, kStoreReg, kAtomic:
 		return false, m.access(f, in)
@@ -34,6 +34,8 @@ func (m *Machine) compute(f *frame, in *inst) error {
 		f.regs[in.dst] = uint64(in.imm)
 	case kMapPtr:
 		f.regs[in.dst] = m.Handle(f.prog.maps[in.target])
+	case kFuncPtr:
+		f.regs[in.dst] = m.funcPtr(f.prog, in.target)
 	case kMapValue:
 		addr, err := m.valueAddr(f.prog, in.target)
 		if err != nil {
@@ -149,7 +151,7 @@ func (m *Machine) callLocal(f *frame, in *inst) error {
 }
 
 func (m *Machine) exit(f *frame) bool {
-	if m.depth == 0 {
+	if m.depth == m.base {
 		return true
 	}
 	m.depth--

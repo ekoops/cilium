@@ -15,6 +15,8 @@ const (
 	maxCallDepth = 8 // frames, the one of the program itself included
 	handleBase   = 0xffff_0000_0000_0000
 	handleStride = 16
+	funcBase     = 0xffff_0001_0000_0000
+	funcStride   = 16
 	cancelMask   = 1<<12 - 1 // the context is checked every 4096 steps
 
 	DefaultMaxSteps     = 10_000_000
@@ -43,6 +45,12 @@ type frame struct {
 	regs [11]uint64
 }
 
+// funcRef is a function of a program: where a function pointer leads.
+type funcRef struct {
+	prog *Program
+	pc   int
+}
+
 // Machine runs programs, one run at a time. A run starts with a zeroed stack and the registers zero
 // except R1, the context, and R10, the frame pointer.
 type Machine struct {
@@ -55,12 +63,16 @@ type Machine struct {
 	stacks    [maxCallDepth]*Region
 	frames    [maxCallDepth]frame
 	depth     int
+	base      int // the depth whose exit ends the run of the loop: 0, or that of a callback
 	steps     uint64
 	tailCalls int
+	ctxErr    func() error
 
-	maps    []Map
-	handles map[Map]uint64 // the pointer a program holds for each map
-	values  map[Map]uint64 // the address of the value at key 0, for global data
+	maps     []Map
+	handles  map[Map]uint64 // the pointer a program holds for each map
+	values   map[Map]uint64 // the address of the value at key 0, for global data
+	funcs    []funcRef
+	funcPtrs map[funcRef]uint64 // the pointer a program holds for each function
 }
 
 // New maps the stacks of the machine into mem.
@@ -73,6 +85,7 @@ func New(mem *Memory, cfg Config) *Machine {
 		maxTailCalls: cfg.MaxTailCalls,
 		handles:      map[Map]uint64{},
 		values:       map[Map]uint64{},
+		funcPtrs:     map[funcRef]uint64{},
 	}
 	if m.maxSteps == 0 {
 		m.maxSteps = DefaultMaxSteps
@@ -112,18 +125,28 @@ func (m *Machine) Map(ptr uint64) (Map, error) {
 // Run runs p with R1 set to r1 until it exits or a fault stops it. A fault comes back as a *Fault.
 func (m *Machine) Run(ctx context.Context, p *Program, r1 uint64) (Result, error) {
 	m.steps, m.tailCalls = 0, 0
+	m.ctxErr, m.base = ctx.Err, 0
 	m.enter(0, p, 0)
 	m.frames[0].regs[1] = r1
 
+	r0, err := m.loop()
+	if err != nil {
+		return Result{Steps: m.steps, TailCalls: m.tailCalls}, err
+	}
+	return Result{R0: r0, Steps: m.steps, TailCalls: m.tailCalls}, nil
+}
+
+// loop runs instructions until the frame at depth base exits, and returns its R0.
+func (m *Machine) loop() (uint64, error) {
 	for {
 		f := &m.frames[m.depth]
 		index := f.pc
 		if m.steps >= m.maxSteps {
-			return m.stop(f, index, ErrStepLimit)
+			return 0, &Fault{Program: f.prog, Index: index, Err: ErrStepLimit}
 		}
 		if m.steps&cancelMask == 0 {
-			if err := ctx.Err(); err != nil {
-				return m.stop(f, index, err)
+			if err := m.ctxErr(); err != nil {
+				return 0, &Fault{Program: f.prog, Index: index, Err: err}
 			}
 		}
 		if m.obs != nil {
@@ -134,17 +157,33 @@ func (m *Machine) Run(ctx context.Context, p *Program, r1 uint64) (Result, error
 		m.steps++
 		done, err := m.exec(f, &f.prog.code[index])
 		if err != nil {
-			return m.stop(f, index, err)
+			return 0, &Fault{Program: f.prog, Index: index, Err: err}
 		}
 		if done {
-			return Result{R0: f.regs[0], Steps: m.steps, TailCalls: m.tailCalls}, nil
+			return f.regs[0], nil
 		}
 	}
 }
 
-func (m *Machine) stop(f *frame, index int, err error) (Result, error) {
-	res := Result{Steps: m.steps, TailCalls: m.tailCalls}
-	return res, &Fault{Program: f.prog, Index: index, Err: err}
+// CallFunc runs the function a pointer stands for, one a program got by loading a function, with
+// args in R1 to R5, and returns its R0. A helper that takes a callback calls it.
+func (m *Machine) CallFunc(ptr uint64, args [5]uint64) (uint64, error) {
+	if ptr < funcBase || (ptr-funcBase)%funcStride != 0 ||
+		(ptr-funcBase)/funcStride >= uint64(len(m.funcs)) {
+		return 0, fmt.Errorf("%#x is not a function pointer", ptr)
+	}
+	if m.depth+1 == maxCallDepth {
+		return 0, ErrCallDepth
+	}
+
+	target, depth, base := m.funcs[(ptr-funcBase)/funcStride], m.depth, m.base
+	m.enter(depth+1, target.prog, target.pc)
+	copy(m.frames[depth+1].regs[1:6], args[:])
+	m.base = depth + 1
+
+	r0, err := m.loop()
+	m.depth, m.base = depth, base
+	return r0, err
 }
 
 // enter starts a frame at depth, running p from instruction pc, with a fresh stack.
@@ -166,6 +205,19 @@ func (m *Machine) Handle(mp Map) uint64 {
 		m.maps = append(m.maps, mp)
 	}
 	return h
+}
+
+// funcPtr returns the pointer a program holds for the function of p that starts at pc, the same one
+// every time.
+func (m *Machine) funcPtr(p *Program, pc int) uint64 {
+	ref := funcRef{p, pc}
+	ptr, ok := m.funcPtrs[ref]
+	if !ok {
+		ptr = funcBase + uint64(len(m.funcs))*funcStride
+		m.funcPtrs[ref] = ptr
+		m.funcs = append(m.funcs, ref)
+	}
+	return ptr
 }
 
 // valueAddr returns the address of the value at key 0 of the map number index of p.

@@ -61,6 +61,19 @@ func (a *Array) LookupCPU(key []byte, cpu uint32) ([]byte, bool) {
 	return data[start : start+size : start+size], true
 }
 
+// Each calls f for every element, with its key and its value for the current CPU, until f returns
+// true.
+func (a *Array) Each(f func(key, value []byte) bool) {
+	size := int(a.info.ValueSize)
+	data := a.data[a.cpu]
+	for i := range len(data) / size {
+		value := data[i*size : (i+1)*size : (i+1)*size]
+		if f(binary.LittleEndian.AppendUint32(nil, uint32(i)), value) {
+			return
+		}
+	}
+}
+
 func (a *Array) Update(key, value []byte, flags uint64) error {
 	if err := checkFlags(flags); err != nil {
 		return err

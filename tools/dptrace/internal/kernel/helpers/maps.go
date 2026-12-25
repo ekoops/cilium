@@ -26,6 +26,13 @@ type perCPUMap interface {
 	LookupCPU(key []byte, cpu uint32) ([]byte, bool)
 }
 
+// iterableMap is a map whose elements for_each_map_elem walks.
+type iterableMap interface {
+	// Each calls f for every element, with its key and the value the current CPU sees, until f
+	// returns true.
+	Each(f func(key, value []byte) bool)
+}
+
 // eventMap is a perf event array.
 type eventMap interface {
 	Entries() uint32

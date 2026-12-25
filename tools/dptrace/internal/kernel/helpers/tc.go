@@ -23,7 +23,10 @@ const (
 
 // tcHelpers are the helpers that work on the packet of one TC run.
 type tcHelpers struct {
-	skb *progtype.SKBuff
+	k      *Kernel
+	skb    *progtype.SKBuff
+	tunnel *tunnelInfo // the metadata of the skb, once a program has set a tunnel key
+	cookie uint64      // the cookie of the socket the skb belongs to, once a program has asked
 }
 
 func (t *tcHelpers) context(ptr uint64) error {
@@ -71,7 +74,7 @@ func (t *tcHelpers) storeBytes(m *emu.Machine, args [5]uint64) (uint64, error) {
 	copy(pkt[off:], src)
 
 	if flags&flagInvalidateHash != 0 {
-		return 0, t.skb.Set("hash", 0)
+		t.skb.ClearHash()
 	}
 	return 0, nil
 }
@@ -94,10 +97,21 @@ func (t *tcHelpers) changeTail(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	}
 
 	length, flags := uint64(uint32(args[1])), args[2]
-	if flags != 0 || length > maxSKBLen || length < ethHeaderLen {
+	if flags != 0 || length > maxSKBLen || length < t.minLen() {
 		return emu.EINVAL.Ret(), nil
 	}
+	if t.skb.Encapsulated() {
+		return emu.ENOTSUPP.Ret(), nil
+	}
 	return 0, t.skb.ChangeTail(int(length))
+}
+
+// minLen is __bpf_skb_min_len: a packet keeps the headers the skb knows.
+func (t *tcHelpers) minLen() uint64 {
+	if off, ok := t.skb.TransportOffset(); ok {
+		return uint64(off)
+	}
+	return uint64(t.skb.NetworkOffset())
 }
 
 func (t *tcHelpers) changeType(_ *emu.Machine, args [5]uint64) (uint64, error) {

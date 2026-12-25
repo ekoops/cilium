@@ -20,9 +20,13 @@ const (
 	tailroom = 256
 
 	offLen      = 0
+	offHash     = 68
 	offData     = 76
 	offDataEnd  = 80
 	offDataMeta = 140
+
+	ethHeaderLen = 14
+	unset        = -1 // the transport header before anything sets it
 )
 
 // field is a member of struct __sk_buff and the access rules a TC program is under. Offsets and
@@ -75,8 +79,13 @@ type SKBuff struct {
 	room   []byte // the bytes of packet, from its head-room to its tail-room
 	// Offsets in the packet region: metadata starts at meta, the packet at data and ends at end.
 	meta, data, end int
-	buf             [skbSize]byte
-	given           [skbSize / 4]bool
+	// The network and transport headers are offsets in the same region, as in struct sk_buff. The
+	// mac header is always at data.
+	network, transport int
+	encapsulated       bool
+	hashed             bool // skb->hash is a hash of the packet, not a leftover
+	buf                [skbSize]byte
+	given              [skbSize / 4]bool
 }
 
 // NewSKBuff maps a context for packet, with room before and after it for the helpers that grow it,
@@ -89,11 +98,12 @@ func NewSKBuff(mem *emu.Memory, packet []byte) (*SKBuff, error) {
 		return nil, err
 	}
 
-	s := &SKBuff{mem: mem, packet: region, room: room}
+	s := &SKBuff{mem: mem, packet: region, room: room, transport: unset}
 	s.region = mem.AddContext("context", skbSize, s)
 	if err := s.SetPacket(headroom, headroom, headroom+len(packet)); err != nil {
 		return nil, err
 	}
+	s.network = headroom + ethHeaderLen
 	return s, nil
 }
 
