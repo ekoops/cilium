@@ -50,12 +50,14 @@ const (
 	afInet6 = 10 // AF_INET6
 )
 
-// FIBLookup is bpf_skb_fib_lookup over the devices, routes and neighbors of the scenario, for the
-// program whose context the caller has checked. It follows bpf_ipv4_fib_lookup and
-// bpf_ipv6_fib_lookup of kernel v6.12 as far as the model goes: the main table is the only one,
-// every route is a unicast route with the metric a route gets when none is given, and every device
-// is an Ethernet device that is up. Without a length from the program, the kernel checks the skb
-// against the device the route leaves by: forwardable says whether it passes.
+// FIBLookup is bpf_skb_fib_lookup and bpf_xdp_fib_lookup over the devices, routes and neighbors of
+// the scenario, for the program whose context the caller has checked. It follows
+// bpf_ipv4_fib_lookup and bpf_ipv6_fib_lookup of kernel v6.12 as far as the model goes: the main
+// table is the only one, every route is a unicast route with the metric a route gets when none is
+// given, and every device is an Ethernet device that is up. Without a length from the program, the
+// kernel checks the skb against the device the route leaves by: forwardable says whether it passes.
+// An XDP program has no skb to check and passes nil: the kernel always checks the length the
+// program gave, which is no check at all when it gave none.
 func (k *Kernel) FIBLookup(
 	m *emu.Machine,
 	args [5]uint64,
@@ -78,7 +80,7 @@ func (k *Kernel) FIBLookup(
 		return 0, fmt.Errorf("%w: BPF_FIB_LOOKUP_OUTPUT", emu.ErrNotModelled)
 	}
 
-	checkMTU := binary.LittleEndian.Uint16(p[fibOffTotLen:]) != 0
+	checkMTU := forwardable == nil || binary.LittleEndian.Uint16(p[fibOffTotLen:]) != 0
 	ret, err := k.fib(p, flags, family == afInet6, checkMTU)
 	if err != nil || ret != fibSuccess || checkMTU {
 		return ret, err

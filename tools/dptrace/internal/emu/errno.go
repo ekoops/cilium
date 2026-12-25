@@ -13,6 +13,7 @@ const (
 	ENOENT       Errno = 2
 	E2BIG        Errno = 7
 	ENOMEM       Errno = 12
+	EACCES       Errno = 13
 	EFAULT       Errno = 14
 	EEXIST       Errno = 17
 	ENODEV       Errno = 19
@@ -29,6 +30,7 @@ var errnoNames = map[Errno]string{
 	ENOENT:       "ENOENT",
 	E2BIG:        "E2BIG",
 	ENOMEM:       "ENOMEM",
+	EACCES:       "EACCES",
 	EFAULT:       "EFAULT",
 	EEXIST:       "EEXIST",
 	ENODEV:       "ENODEV",

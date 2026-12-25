@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-// Package testrun models what the kernel does around a program that BPF_PROG_TEST_RUN runs: it
-// builds the context from the packet and the context the caller gives, and returns what the program
-// leaves behind. The TC side follows bpf_prog_test_run_skb of kernel v6.12 (net/bpf/test_run.c).
 package testrun
 
 import (
@@ -11,8 +8,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
-
-	"github.com/cilium/ebpf/asm"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
@@ -33,21 +28,6 @@ const (
 type Input struct {
 	Data []byte
 	Ctx  []byte
-}
-
-// Output is what comes back: the value the program returned, the packet and the context.
-type Output struct {
-	Status uint32
-	Data   []byte
-	Ctx    []byte
-}
-
-// Config says how the programs of a run are set up. Helpers is called once the context exists, so
-// the helpers it returns can work on it.
-type Config struct {
-	Helpers  func(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper
-	Observer emu.Observer
-	MaxSteps uint64
 }
 
 // The members of the context the kernel takes from the caller and gives back, and the ones it only
@@ -76,7 +56,7 @@ func RunTC(ctx context.Context, cfg Config, prog *emu.Program, in Input) (Output
 	}
 
 	m := emu.New(mem, emu.Config{
-		Helpers:  cfg.Helpers(skb),
+		Helpers:  cfg.TCHelpers(skb),
 		Observer: cfg.Observer,
 		MaxSteps: cfg.MaxSteps,
 	})

@@ -27,6 +27,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/tc"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/xdp"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/testrun"
@@ -257,13 +258,17 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 		out testrun.Output
 		err error
 	)
+	cfg := testrun.Config{
+		TCHelpers:  r.tcHelpers,
+		XDPHelpers: r.xdpHelpers,
+		Observer:   r.watch,
+		MaxSteps:   maxSteps,
+	}
 	switch r.types[name] {
 	case ebpf.SchedCLS, ebpf.SchedACT:
-		out, err = testrun.RunTC(ctx, testrun.Config{
-			Helpers:  r.tcHelpers,
-			Observer: r.watch,
-			MaxSteps: maxSteps,
-		}, prog, testrun.Input{Data: data, Ctx: tcCtx})
+		out, err = testrun.RunTC(ctx, cfg, prog, testrun.Input{Data: data, Ctx: tcCtx})
+	case ebpf.XDP:
+		out, err = testrun.RunXDP(ctx, cfg, prog, data)
 	default:
 		err = fmt.Errorf("program %s: %s programs are not supported yet", name, r.types[name])
 	}
@@ -277,4 +282,8 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 
 func (r *runner) tcHelpers(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
 	return tc.Helpers(r.kernel, skb)
+}
+
+func (r *runner) xdpHelpers(md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {
+	return xdp.Helpers(r.kernel, md)
 }
