@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright Authors of Cilium -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dptrace</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>dptrace</h1>
+    <button id="run" type="button" title="Ctrl+Enter">Run</button>
+  </header>
+  <main>
+    <section id="input">
+      <div class="bar">
+        <label for="scenario">Scenario (YAML)</label>
+        <button id="open" type="button">Open file</button>
+        <button id="save" type="button">Download</button>
+        <input id="file" type="file" accept=".yaml,.yml" hidden>
+      </div>
+      <textarea id="scenario" wrap="off" spellcheck="false" autocomplete="off" autofocus
+        placeholder="Paste a scenario here and press Run or Ctrl+Enter."></textarea>
+      <section id="requirements" aria-labelledby="requirements-title" hidden>
+        <h2 id="requirements-title">Requirements</h2>
+        <pre id="check"></pre>
+      </section>
+    </section>
+    <section id="result">
+      <div id="verdict" role="status"></div>
+      <div id="arrival"></div>
+      <ul id="warnings"></ul>
+      <details id="assumptions" hidden>
+        <summary>Assumptions</summary>
+        <ul id="assumption-list"></ul>
+      </details>
+      <div id="panes" hidden>
+        <nav id="chain" aria-label="Programs, in the order they ran"></nav>
+        <div id="detail">
+          <div id="steps">
+            <table><tbody id="rows"></tbody></table>
+          </div>
+          <section id="source" aria-label="Source" hidden>
+            <div class="bar">
+              <strong id="source-file"></strong>
+              <span id="source-note" class="muted"></span>
+            </div>
+            <div id="lines">
+              <table><tbody id="source-rows"></tbody></table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -45,6 +45,10 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 	return w, nil
 }
 
+func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
+	return Graph(p.Objects, sc)
+}
+
 func (p Preparer) load(
 	sc *scenario.Scenario,
 	in scenario.Instance,

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
+	"github.com/cilium/cilium/tools/dptrace/internal/server"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 	"github.com/cilium/cilium/tools/dptrace/internal/suite"
 	"github.com/cilium/cilium/tools/dptrace/internal/trace"
@@ -44,7 +46,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().StringVar(&bpfDir, "bpf", "bpf", "directory of the compiled objects")
 
 	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir), bpftestCmd(&bpfDir),
-		runCmd(&bpfDir))
+		runCmd(&bpfDir), serveCmd(&bpfDir))
 	return root
 }
 
@@ -101,7 +103,7 @@ func runCmd(bpfDir *string) *cobra.Command {
 			}
 			defer closeObjects()
 
-			tr, err := sim.Run(cmd.Context(), cilium.Preparer{Objects: objects}, sc)
+			tr, err := sim.Run(cmd.Context(), cilium.Preparer{Objects: objects}, sc, sim.Options{})
 			if err != nil {
 				return err
 			}
@@ -116,6 +118,37 @@ func runCmd(bpfDir *string) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&format, "format", "text", "output format: text or json")
+	return c
+}
+
+func serveCmd(bpfDir *string) *cobra.Command {
+	var addr string
+
+	c := &cobra.Command{
+		Use:   "serve",
+		Short: "Start the local server of the web page",
+		Long: `Start the local server of the web page.
+
+The objects and the source files of the traces are read from the --bpf directory, which in a
+checkout holds both. Only requests addressed to the listening address or to localhost are served.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			objects, closeObjects, err := openObjects(*bpfDir)
+			if err != nil {
+				return err
+			}
+			defer closeObjects()
+
+			ln, err := net.Listen("tcp", addr)
+			if err != nil {
+				return err
+			}
+
+			fmt.Fprintf(cmd.ErrOrStderr(), "listening on http://%s\n", ln.Addr())
+			return server.New(cilium.Preparer{Objects: objects}, objects).Serve(ln)
+		},
+	}
+	c.Flags().StringVar(&addr, "addr", "127.0.0.1:8484", "address to listen on")
 	return c
 }
 

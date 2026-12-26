@@ -32,6 +32,14 @@ import (
 // Preparer loads the instances of a scenario.
 type Preparer interface {
 	Prepare(sc *scenario.Scenario) (*World, error)
+	// Graph returns the programs of the instances and their calls, without loading them.
+	Graph(sc *scenario.Scenario) (*graph.Graph, error)
+}
+
+// Options limit a run. MaxInsns is the number of instructions it may execute, and zero is the
+// default of the emulator.
+type Options struct {
+	MaxInsns uint64
 }
 
 // World is the instances of a scenario, loaded. Graph is what check needs to judge their helpers.
@@ -52,7 +60,12 @@ type Instance struct {
 
 // Run runs the packet of the scenario from its start program and returns the trace. A run that
 // stops early still gives its trace, with the error in it.
-func Run(ctx context.Context, prep Preparer, sc *scenario.Scenario) (*trace.Trace, error) {
+func Run(
+	ctx context.Context,
+	prep Preparer,
+	sc *scenario.Scenario,
+	opts Options,
+) (*trace.Trace, error) {
 	if sc.Start == nil || sc.Packet == nil {
 		return nil, errors.New("the scenario needs a start and a packet to run")
 	}
@@ -85,6 +98,7 @@ func Run(ctx context.Context, prep Preparer, sc *scenario.Scenario) (*trace.Trac
 			return xdp.Helpers(k, md)
 		},
 		Observer: rec,
+		MaxSteps: opts.MaxInsns,
 	}
 	devices, err := testDevices(sc.Kernel)
 	if err != nil {
