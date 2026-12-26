@@ -4,8 +4,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,7 +22,9 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
+	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 	"github.com/cilium/cilium/tools/dptrace/internal/suite"
+	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
 func main() {
@@ -39,7 +43,8 @@ func newRootCmd() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&bpfDir, "bpf", "bpf", "directory of the compiled objects")
 
-	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir), bpftestCmd(&bpfDir))
+	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir), bpftestCmd(&bpfDir),
+		runCmd(&bpfDir))
 	return root
 }
 
@@ -75,12 +80,68 @@ func checkCmd(bpfDir *string) *cobra.Command {
 	}
 }
 
-func loadGraph(bpfDir, scenarioPath string) (*scenario.Scenario, *graph.Graph, error) {
-	data, err := os.ReadFile(scenarioPath)
-	if err != nil {
-		return nil, nil, err
+func runCmd(bpfDir *string) *cobra.Command {
+	var format string
+
+	c := &cobra.Command{
+		Use:   "run <scenario.yaml>",
+		Short: "Run the packet of a scenario through the programs and show the path it takes",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if format != "text" && format != "json" {
+				return fmt.Errorf("--format: want text or json, not %q", format)
+			}
+			sc, err := loadScenario(args[0])
+			if err != nil {
+				return err
+			}
+			objects, closeObjects, err := openObjects(*bpfDir)
+			if err != nil {
+				return err
+			}
+			defer closeObjects()
+
+			tr, err := sim.Run(cmd.Context(), cilium.Preparer{Objects: objects}, sc)
+			if err != nil {
+				return err
+			}
+			if err := printTrace(cmd.OutOrStdout(), tr, format); err != nil {
+				return err
+			}
+			if tr.Error != nil {
+				cmd.SilenceErrors = true // the trace says why the run stopped
+				return errors.New("the run stopped early")
+			}
+			return nil
+		},
 	}
-	sc, err := scenario.Parse(data)
+	c.Flags().StringVar(&format, "format", "text", "output format: text or json")
+	return c
+}
+
+func printTrace(w io.Writer, tr *trace.Trace, format string) error {
+	if format == "json" {
+		out, err := json.MarshalIndent(tr, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "%s\n", out)
+		return err
+	}
+	_, err := fmt.Fprint(w, render.Trace(tr))
+	return err
+}
+
+func loadScenario(path string) (*scenario.Scenario, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return scenario.Parse(data)
+}
+
+func loadGraph(bpfDir, scenarioPath string) (*scenario.Scenario, *graph.Graph, error) {
+	sc, err := loadScenario(scenarioPath)
 	if err != nil {
 		return nil, nil, err
 	}

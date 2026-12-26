@@ -8,11 +8,42 @@
 package testrun
 
 import (
+	"fmt"
+
 	"github.com/cilium/ebpf/asm"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
 )
+
+// Loopback is the ifindex of lo, the device a run arrives on unless the caller names another. It
+// always exists, with the address zero.
+const Loopback = 1
+
+// Device is a network device of the namespace a run happens in. Broadcast is its broadcast address:
+// the destination of a frame that makes it a broadcast.
+type Device struct {
+	Ifindex   uint32
+	MAC       [6]byte
+	Broadcast [6]byte
+}
+
+// find returns the device with the ifindex, where 0 is the loopback, which the namespace has
+// whether the caller lists it or not.
+func find(devices []Device, ifindex uint32) (Device, error) {
+	if ifindex == 0 {
+		ifindex = Loopback
+	}
+	for _, d := range devices {
+		if d.Ifindex == ifindex {
+			return d, nil
+		}
+	}
+	if ifindex == Loopback {
+		return Device{Ifindex: Loopback}, nil
+	}
+	return Device{}, fmt.Errorf("ifindex %d: no such device: %w", ifindex, emu.ENODEV)
+}
 
 // Output is what comes back: the value the program returned, the packet and the context.
 type Output struct {

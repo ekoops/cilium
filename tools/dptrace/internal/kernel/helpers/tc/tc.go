@@ -30,6 +30,7 @@ const (
 func Helpers(k *helpers.Kernel, skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
 	h := k.Common()
 	t := &tcHelpers{k: k, skb: skb}
+	h[asm.FnPerfEventOutput] = emu.HelperFunc(t.eventOutput)
 	h[asm.FnSkbLoadBytes] = emu.HelperFunc(t.loadBytes)
 	h[asm.FnSkbStoreBytes] = emu.HelperFunc(t.storeBytes)
 	h[asm.FnSkbPullData] = emu.HelperFunc(t.pullData)
@@ -71,6 +72,13 @@ func (t *tcHelpers) context(ptr uint64) error {
 		return fmt.Errorf("%w: %#x is not the context", emu.ErrBadAccess, ptr)
 	}
 	return nil
+}
+
+func (t *tcHelpers) eventOutput(m *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	return t.k.EventOutput(m, args, t.skb.Packet())
 }
 
 func (t *tcHelpers) loadBytes(m *emu.Machine, args [5]uint64) (uint64, error) {

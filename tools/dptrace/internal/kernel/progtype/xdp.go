@@ -20,31 +20,32 @@ const (
 
 	xdpMDSize = 24 // sizeof(struct xdp_md)
 
-	xdpOffData        = 0
-	xdpOffDataEnd     = 4
-	xdpOffDataMeta    = 8
-	xdpOffIngress     = 12
-	xdpOffEgress      = 20
-	xdpIngressIfindex = 1 // the loopback device
-	xdpRxQueueIndex   = 0
+	xdpOffData      = 0
+	xdpOffDataEnd   = 4
+	xdpOffDataMeta  = 8
+	xdpOffIngress   = 12
+	xdpOffEgress    = 20
+	xdpRxQueueIndex = 0
 )
 
 // XDPMD is the context of an XDP program, a struct xdp_md, over the packet of a test run. The
 // packet sits in a frame of 4,096 bytes, with room before and after it and the metadata in front of
 // it. Only the bytes from the start of the metadata to the end of the packet can be accessed.
 type XDPMD struct {
-	region *emu.Region
-	frame  *emu.Region
-	buf    []byte
+	region  *emu.Region
+	frame   *emu.Region
+	buf     []byte
+	ingress uint32 // ingress_ifindex
 	// Offsets in buf, whose first byte is data_hard_start: metadata starts at meta, the packet at
 	// data and ends at end.
 	meta, data, end int
 }
 
-// NewXDPMD maps a context for packet, as bpf_prog_test_run_xdp builds it when the caller gives
-// none: no metadata, and the head-room and tail-room of the frame around the packet. A packet that
-// does not fit the frame would go into fragments, which are not modelled.
-func NewXDPMD(mem *emu.Memory, packet []byte) (*XDPMD, error) {
+// NewXDPMD maps a context for packet, as bpf_prog_test_run_xdp builds it: no metadata, and the
+// head-room and tail-room of the frame around the packet, which arrives on the first receive queue
+// of the device with the ifindex ingress. A packet that does not fit the frame would go into
+// fragments, which are not modelled.
+func NewXDPMD(mem *emu.Memory, packet []byte, ingress uint32) (*XDPMD, error) {
 	if len(packet) > xdpMaxData {
 		return nil, fmt.Errorf("%w: fragments, for a packet of %d bytes over the %d of the frame",
 			emu.ErrNotModelled, len(packet), xdpMaxData)
@@ -57,7 +58,7 @@ func NewXDPMD(mem *emu.Memory, packet []byte) (*XDPMD, error) {
 		return nil, err
 	}
 
-	x := &XDPMD{frame: frame, buf: buf}
+	x := &XDPMD{frame: frame, buf: buf, ingress: ingress}
 	x.region = mem.AddContext("context", xdpMDSize, x)
 	return x, x.setPacket(xdpHeadroom, xdpHeadroom, xdpHeadroom+len(packet))
 }
@@ -149,7 +150,7 @@ func (x *XDPMD) Load(off uint64, size int) (uint64, error) {
 	case xdpOffDataMeta:
 		return base + uint64(x.meta), nil
 	case xdpOffIngress:
-		return xdpIngressIfindex, nil
+		return uint64(x.ingress), nil
 	default:
 		return xdpRxQueueIndex, nil
 	}
@@ -158,6 +159,9 @@ func (x *XDPMD) Load(off uint64, size int) (uint64, error) {
 func (x *XDPMD) Store(uint64, int, uint64) error {
 	return denied("the context of an XDP program is read-only")
 }
+
+// XDPRedirect is the verdict that sends the packet where the last redirect helper said.
+const XDPRedirect = 4
 
 var xdpVerdicts = map[int32]string{
 	0: "XDP_ABORTED",

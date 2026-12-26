@@ -14,14 +14,26 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
+	"github.com/cilium/cilium/tools/dptrace/internal/packet"
 )
 
 // Config values, in NodeConfig and in Instance.Config, are given by variable name: a bool, an
 // integer (json.Number) or the hex bytes of the variable (string).
 type Scenario struct {
-	Kernel     *state.Kernel  `json:"kernel,omitempty"`
-	NodeConfig map[string]any `json:"node_config,omitempty"` // for every instance
-	Instances  []Instance     `json:"instances"`
+	Kernel     *state.Kernel      `json:"kernel,omitempty"`
+	NodeConfig map[string]any     `json:"node_config,omitempty"` // for every instance
+	Instances  []Instance         `json:"instances"`
+	Start      *Start             `json:"start,omitempty"`
+	Ctx        map[string]uint64  `json:"ctx,omitempty"` // members of the program context
+	Packet     *packet.Packet     `json:"packet,omitempty"`
+	Maps       map[string][]Entry `json:"maps,omitempty"` // contents, by map name
+}
+
+// Entry is an element of a map. Key and Value are values of the types the BTF of the object gives
+// the map (see btfvalue.Encode), or the hex of the bytes.
+type Entry struct {
+	Key   any `json:"key"`
+	Value any `json:"value"`
 }
 
 // Instance is one loaded copy of an object.
@@ -29,6 +41,12 @@ type Instance struct {
 	Name   string         `json:"name"`
 	Object string         `json:"object"`
 	Config map[string]any `json:"config,omitempty"`
+}
+
+// Start is the program a run starts in.
+type Start struct {
+	Instance string `json:"instance"`
+	Program  string `json:"program"`
 }
 
 func Parse(data []byte) (*Scenario, error) {
@@ -75,7 +93,33 @@ func (s *Scenario) Validate() error {
 		}
 		errs = append(errs, checkConfig(fmt.Sprintf("instance %q: config", in.Name), in.Config)...)
 	}
+
+	if s.Start != nil && !names[s.Start.Instance] {
+		errs = append(errs, fmt.Errorf("start: unknown instance %q", s.Start.Instance))
+	}
+	if s.Start != nil && s.Start.Program == "" {
+		errs = append(errs, errors.New("start: empty program"))
+	}
+	if s.Packet != nil {
+		if _, err := s.Packet.Bytes(); err != nil {
+			errs = append(errs, fmt.Errorf("packet: %w", err))
+		}
+	}
+	errs = append(errs, checkMaps(s.Maps)...)
 	return errors.Join(errs...)
+}
+
+func checkMaps(contents map[string][]Entry) []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(contents)) {
+		for i, e := range contents[name] {
+			if e.Key == nil || e.Value == nil {
+				errs = append(errs,
+					fmt.Errorf("maps: %s[%d]: key and value are both needed", name, i))
+			}
+		}
+	}
+	return errs
 }
 
 func checkConfig(where string, cfg map[string]any) []error {

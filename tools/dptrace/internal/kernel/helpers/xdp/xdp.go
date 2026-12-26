@@ -21,6 +21,7 @@ const maxOffsetLen = 0xffff // bpf_xdp_pointer refuses a larger offset or length
 func Helpers(k *helpers.Kernel, md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {
 	h := k.Common()
 	x := &xdpHelpers{k: k, md: md}
+	h[asm.FnPerfEventOutput] = emu.HelperFunc(x.eventOutput)
 	h[asm.FnXdpAdjustHead] = emu.HelperFunc(x.adjustHead)
 	h[asm.FnXdpAdjustTail] = emu.HelperFunc(x.adjustTail)
 	h[asm.FnXdpAdjustMeta] = emu.HelperFunc(x.adjustMeta)
@@ -43,6 +44,13 @@ func (x *xdpHelpers) context(ptr uint64) error {
 		return fmt.Errorf("%w: %#x is not the context", emu.ErrBadAccess, ptr)
 	}
 	return nil
+}
+
+func (x *xdpHelpers) eventOutput(m *emu.Machine, args [5]uint64) (uint64, error) {
+	if err := x.context(args[0]); err != nil {
+		return 0, err
+	}
+	return x.k.EventOutput(m, args, x.md.Packet())
 }
 
 func (x *xdpHelpers) adjustHead(_ *emu.Machine, args [5]uint64) (uint64, error) {

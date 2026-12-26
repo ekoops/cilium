@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of Cilium
+
+// Package sim runs the packet of a scenario through the programs of its instances and records what
+// happens.
+package sim
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+
+	"github.com/cilium/cilium/tools/dptrace/internal/check"
+	"github.com/cilium/cilium/tools/dptrace/internal/collection"
+	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/tc"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/xdp"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/testrun"
+	"github.com/cilium/cilium/tools/dptrace/internal/packet"
+	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
+	"github.com/cilium/cilium/tools/dptrace/internal/trace"
+)
+
+// Preparer loads the instances of a scenario.
+type Preparer interface {
+	Prepare(sc *scenario.Scenario) (*World, error)
+}
+
+// World is the instances of a scenario, loaded. Graph is what check needs to judge their helpers.
+// Decode reads the samples the programs send to an event map; it may be nil.
+type World struct {
+	Instances []Instance
+	Graph     *graph.Graph
+	Decode    trace.Decoder
+}
+
+// Instance is one loaded copy of an object. File names in source lines are relative to SourceDir.
+type Instance struct {
+	Name       string
+	Collection *collection.Collection
+	Types      map[string]ebpf.ProgramType
+	SourceDir  string
+}
+
+// Run runs the packet of the scenario from its start program and returns the trace. A run that
+// stops early still gives its trace, with the error in it.
+func Run(ctx context.Context, prep Preparer, sc *scenario.Scenario) (*trace.Trace, error) {
+	if sc.Start == nil || sc.Packet == nil {
+		return nil, errors.New("the scenario needs a start and a packet to run")
+	}
+	data, err := sc.Packet.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("packet: %w", err)
+	}
+
+	w, err := prep.Prepare(sc)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.fill(sc.Maps); err != nil {
+		return nil, err
+	}
+	prog, typ, err := w.start(sc.Start)
+	if err != nil {
+		return nil, err
+	}
+
+	rec := trace.NewRecorder(newNamer(w), w.Decode)
+	k := helpers.New(sc.Kernel)
+	cfg := testrun.Config{
+		TCHelpers: func(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
+			rec.Watch(skb.Packet)
+			return tc.Helpers(k, skb)
+		},
+		XDPHelpers: func(md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {
+			rec.Watch(md.Packet)
+			return xdp.Helpers(k, md)
+		},
+		Observer: rec,
+	}
+	devices, err := testDevices(sc.Kernel)
+	if err != nil {
+		return nil, err
+	}
+	verdict, err := runProgram(ctx, cfg, prog, typ, data, sc.Ctx, devices)
+	if _, fault := errors.AsType[*emu.Fault](err); err != nil && !fault {
+		return nil, err
+	}
+
+	rec.Finish()
+	tr := &trace.Trace{
+		Version:     trace.Version,
+		Packet:      &trace.Packet{Summary: packet.Summary(data)},
+		Segments:    rec.Segments(),
+		Assumptions: assumptions(sc.Kernel, arrival(typ, sc.Ctx), rec.Read()),
+		Warnings:    warnings(check.Run(sc.Kernel, w.Graph)),
+		Error:       rec.Error(err),
+	}
+	if tr.Error == nil {
+		tr.Verdict = verdict
+		if verdict.Code == redirectVerdict(typ) {
+			tr.Verdict.Redirect = rec.Redirect()
+			if r := tr.Verdict.Redirect; r != nil {
+				r.Device = deviceName(sc.Kernel, r.Ifindex)
+			}
+		}
+	}
+	return tr, nil
+}
+
+// start returns the program a run starts in, and its type.
+func (w *World) start(s *scenario.Start) (*emu.Program, ebpf.ProgramType, error) {
+	for _, in := range w.Instances {
+		if in.Name != s.Instance {
+			continue
+		}
+
+		if prog, ok := in.Collection.Programs[s.Program]; ok {
+			return prog, in.Types[s.Program], nil
+		}
+		if err, ok := in.Collection.Unlinked[s.Program]; ok {
+			return nil, 0, fmt.Errorf("start: program %s cannot be run: %w", s.Program, err)
+		}
+		return nil, 0, fmt.Errorf(
+			"start: %s has no program %s: it is not in the object or the config does not reach it",
+			s.Instance, s.Program)
+	}
+	return nil, 0, fmt.Errorf("start: unknown instance %q", s.Instance)
+}
+
+// runProgram runs the program as BPF_PROG_RUN of its type would, and names the verdict.
+func runProgram(
+	ctx context.Context,
+	cfg testrun.Config,
+	prog *emu.Program,
+	typ ebpf.ProgramType,
+	data []byte,
+	members map[string]uint64,
+	devices []testrun.Device,
+) (*trace.Verdict, error) {
+	switch typ {
+	case ebpf.SchedCLS, ebpf.SchedACT:
+		image, err := testrun.TCContext(members)
+		if err != nil {
+			return nil, fmt.Errorf("ctx: %w", err)
+		}
+		in := testrun.Input{Data: data, Ctx: image, Devices: devices}
+		out, err := testrun.RunTC(ctx, cfg, prog, in)
+		return verdictOf(out, err, progtype.TCVerdict)
+	case ebpf.XDP:
+		ingress, queue, err := testrun.XDPContext(members)
+		if err != nil {
+			return nil, fmt.Errorf("ctx: %w", err)
+		}
+		in := testrun.XDPInput{Data: data, Ingress: ingress, Queue: queue, Devices: devices}
+		out, err := testrun.RunXDP(ctx, cfg, prog, in)
+		return verdictOf(out, err, progtype.XDPVerdict)
+	}
+	return nil, fmt.Errorf("start: %s programs are not supported", typ)
+}
+
+// testDevices gives the devices of the kernel the scenario describes to a test run.
+func testDevices(k *state.Kernel) ([]testrun.Device, error) {
+	if k == nil {
+		return nil, nil
+	}
+
+	broadcast := [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	out := make([]testrun.Device, len(k.Devices))
+	for i, d := range k.Devices {
+		mac, err := net.ParseMAC(d.MAC)
+		if err != nil || len(mac) != 6 {
+			return nil, fmt.Errorf("kernel: devices: %s: %q is not an Ethernet address", d.Name,
+				d.MAC)
+		}
+		out[i] = testrun.Device{Ifindex: uint32(d.Ifindex), MAC: [6]byte(mac), Broadcast: broadcast}
+		if out[i].Ifindex == testrun.Loopback {
+			out[i].Broadcast = [6]byte{} // the loopback device has no broadcast address
+		}
+	}
+	return out, nil
+}
+
+// arrival returns the ifindex of the device the packet arrives on: the one the context names.
+func arrival(typ ebpf.ProgramType, members map[string]uint64) uint32 {
+	name := "ifindex"
+	if typ == ebpf.XDP {
+		name = "ingress_ifindex"
+	}
+	if ifindex := members[name]; ifindex != 0 {
+		return uint32(ifindex)
+	}
+	return testrun.Loopback
+}
+
+// redirectVerdict is the verdict that sends the packet to the target of the last redirect helper.
+func redirectVerdict(typ ebpf.ProgramType) int32 {
+	if typ == ebpf.XDP {
+		return progtype.XDPRedirect
+	}
+	return progtype.TCActRedirect
+}
+
+// deviceName gives the name the scenario gives the ifindex, lo for the loopback device that every
+// namespace has, or "" for an ifindex the scenario does not list.
+func deviceName(k *state.Kernel, ifindex uint32) string {
+	if k != nil {
+		for _, d := range k.Devices {
+			if uint32(d.Ifindex) == ifindex {
+				return d.Name
+			}
+		}
+	}
+	if ifindex == testrun.Loopback {
+		return "lo"
+	}
+	return ""
+}
+
+func verdictOf(out testrun.Output, err error, name func(uint64) string) (*trace.Verdict, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &trace.Verdict{Code: int32(out.Status), Name: name(uint64(out.Status))}, nil
+}

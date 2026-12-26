@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	flagIngress = 1 // BPF_F_INGRESS
-
 	tcActShot     = 2 // TC_ACT_SHOT
 	tcActRedirect = 7 // TC_ACT_REDIRECT
 
@@ -27,7 +25,7 @@ const (
 // The helpers only record the target and say so with their result: the kernel looks the device up
 // after the program has returned.
 func tcRedirect(m *emu.Machine, args [5]uint64) (uint64, error) {
-	if flags := args[1]; flags&^flagIngress != 0 {
+	if flags := args[1]; flags&^helpers.RedirectIngress != 0 {
 		return tcActShot, nil
 	}
 

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of Cilium
+
+// Package trace records a run: the source lines it went through, the helpers it called, its map
+// accesses, tail calls, events and changes of the packet, and how it ended. The JSON of Trace is
+// the output of the tool.
+package trace
+
+import "github.com/cilium/cilium/tools/dptrace/internal/source"
+
+// Version is the version of the JSON schema.
+const Version = 1
+
+type Trace struct {
+	Version     int       `json:"version"`
+	Packet      *Packet   `json:"packet,omitempty"` // as it arrives
+	Verdict     *Verdict  `json:"verdict,omitempty"`
+	Segments    []Segment `json:"segments"`
+	Assumptions []string  `json:"assumptions,omitempty"`
+	Warnings    []string  `json:"warnings,omitempty"`
+	Error       *Error    `json:"error,omitempty"` // set when the run stopped early
+}
+
+type Verdict struct {
+	Code     int32     `json:"code"`
+	Name     string    `json:"name"`
+	Redirect *Redirect `json:"redirect,omitempty"` // set for a redirect verdict
+}
+
+// Redirect is where a redirect verdict sends the packet: the target the last redirect helper set.
+// Device is the name the scenario gives to the ifindex, if it does. Ingress means the packet is
+// delivered to the ingress path of the device.
+type Redirect struct {
+	Helper  string `json:"helper"`
+	Ifindex uint32 `json:"ifindex"`
+	Device  string `json:"device,omitempty"`
+	Ingress bool   `json:"ingress,omitempty"`
+	NextHop string `json:"next_hop,omitempty"` // of redirect_neigh, when it gives one
+}
+
+// Packet says what the packet is, or what changed in it: see packet.Summary and packet.Diff.
+type Packet struct {
+	Summary string `json:"summary"`
+}
+
+// Ref names a program of an instance.
+type Ref struct {
+	Instance string `json:"instance"`
+	Program  string `json:"program"`
+}
+
+// Segment is the run of one program. A tail call ends it and starts the next one.
+type Segment struct {
+	Ref
+	Steps []Step `json:"steps"`
+}
+
+// Step is one thing that happened in a segment: exactly one field is set.
+type Step struct {
+	Line     *source.Line `json:"line,omitempty"` // entered
+	Helper   *Helper      `json:"helper,omitempty"`
+	Map      *MapAccess   `json:"map,omitempty"`
+	TailCall *TailCall    `json:"tail_call,omitempty"`
+	Event    *Event       `json:"event,omitempty"`
+	Packet   *Packet      `json:"packet,omitempty"` // changed
+}
+
+// Helper is a helper call. The arguments and the result are hex; a negated error number as a result
+// is given by its name, such as -ENOENT.
+type Helper struct {
+	Name   string   `json:"name"`
+	Args   []string `json:"args"`
+	Result string   `json:"result"`
+}
+
+// MapAccess is a call of a map helper, with the key and the value in hex. KeyFields and ValueFields
+// are the same bytes read through the BTF type the object gives the map, when it gives one: see
+// btfvalue.Decode. Found is set for a lookup, and Error for an update or a delete the map refused.
+type MapAccess struct {
+	Op          string `json:"op"`
+	Map         string `json:"map"`
+	Key         string `json:"key"`
+	KeyFields   any    `json:"key_fields,omitempty"`
+	Value       string `json:"value,omitempty"`
+	ValueFields any    `json:"value_fields,omitempty"`
+	Found       *bool  `json:"found,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// TailCall has the program it went to, or the reason it went nowhere.
+type TailCall struct {
+	Map    string `json:"map"`
+	Slot   uint32 `json:"slot"`
+	Target *Ref   `json:"target,omitempty"`
+	Failed string `json:"failed,omitempty"`
+}
+
+// Event is what a program sent to user space.
+type Event struct {
+	Map  string `json:"map"`
+	Text string `json:"text"`
+}
+
+// Error says why a run stopped early and, when it is known, where.
+type Error struct {
+	Message string       `json:"message"`
+	Program *Ref         `json:"program,omitempty"`
+	Line    *source.Line `json:"line,omitempty"`
+}

@@ -273,6 +273,9 @@ func denied(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", emu.ErrBadAccess, fmt.Sprintf(format, args...))
 }
 
+// TCActRedirect is the verdict that sends the packet where the last redirect helper said.
+const TCActRedirect = 7
+
 var tcVerdicts = map[int32]string{
 	-1: "TC_ACT_UNSPEC",
 	0:  "TC_ACT_OK",

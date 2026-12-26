@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"maps"
 	"path"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 
-	"github.com/cilium/cilium/pkg/bpf"
 	"github.com/cilium/cilium/pkg/bpf/analyze"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
@@ -51,31 +49,21 @@ func instanceGraph(
 	sc *scenario.Scenario,
 	in scenario.Instance,
 ) (graph.Instance, error) {
-	spec, err := loadSpec(objects, in.Object)
+	prep, err := prepare(objects, sc, in)
 	if err != nil {
 		return graph.Instance{}, err
 	}
-	if err := applyConfig(spec, sc.NodeConfig, in.Config); err != nil {
-		return graph.Instance{}, err
-	}
+	return prep.graphOf(in)
+}
 
-	opts := &bpf.CollectionOptions{PossibleCPUs: possibleCPUs(sc)}
-	prepared, err := bpf.PrepareCollection(slog.New(slog.DiscardHandler), spec, opts)
-	if err != nil {
-		return graph.Instance{}, fmt.Errorf("preparing object: %w", err)
+// buildDir returns the directory the object was compiled from, which the file names of its source
+// lines are relative to.
+func buildDir(spec *ebpf.CollectionSpec, object string) string {
+	var all []asm.Instructions
+	for _, prog := range spec.Programs {
+		all = append(all, prog.Instructions)
 	}
-
-	progs, err := programs(prepared.Spec, in.Object)
-	if err != nil {
-		return graph.Instance{}, err
-	}
-
-	return graph.Instance{
-		Name:        in.Name,
-		Object:      in.Object,
-		Programs:    progs,
-		Unreachable: removed(spec, prepared.Spec),
-	}, nil
+	return source.BuildDir(strings.TrimSuffix(path.Base(object), ".o")+".c", all)
 }
 
 func programs(spec *ebpf.CollectionSpec, object string) ([]graph.Program, error) {
@@ -84,11 +72,7 @@ func programs(spec *ebpf.CollectionSpec, object string) ([]graph.Program, error)
 		return nil, err
 	}
 
-	var all []asm.Instructions
-	for _, prog := range spec.Programs {
-		all = append(all, prog.Instructions)
-	}
-	dir := source.BuildDir(strings.TrimSuffix(path.Base(object), ".o")+".c", all)
+	dir := buildDir(spec, object)
 
 	var out []graph.Program
 	for _, name := range slices.Sorted(maps.Keys(spec.Programs)) {

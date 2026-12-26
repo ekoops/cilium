@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	perfIndexMask  = 0xffff_ffff // BPF_F_INDEX_MASK
-	perfCurrentCPU = perfIndexMask
-	perfCtxLenMask = 0xfffff << 32 // BPF_F_CTXLEN_MASK
+	perfIndexMask   = 0xffff_ffff // BPF_F_INDEX_MASK
+	perfCurrentCPU  = perfIndexMask
+	perfCtxLenShift = 32
+	perfCtxLenMask  = 0xfffff << perfCtxLenShift // BPF_F_CTXLEN_MASK
 )
 
 // innerMaps is a map of maps, whose lookup gives a map, not bytes.
@@ -38,12 +39,37 @@ type eventMap interface {
 	Entries() uint32
 }
 
-// PerfEvent is the event for a perf_event_output call that sent data: the sample, as the program
-// built it.
+// PerfEvent is the event for a perf_event_output call that sent data: the sample, which is the data
+// the program gave and then the bytes of the packet it asked for.
 type PerfEvent struct {
 	Map  emu.Map
 	CPU  uint32
 	Data []byte
+}
+
+// The operations of a MapAccess.
+const (
+	OpLookup = "lookup"
+	OpUpdate = "update"
+	OpDelete = "delete"
+)
+
+// MapAccess is the event for a call of a map helper. Found only means something for a lookup, and
+// Err for an update or a delete that the map refused.
+type MapAccess struct {
+	Op    string
+	Map   emu.Map
+	Key   []byte
+	Value []byte
+	Found bool
+	Err   error
+}
+
+// report tells the observer about an access, with copies of the key and the value: the program or
+// the map may change them later.
+func report(m *emu.Machine, a MapAccess) {
+	a.Key, a.Value = slices.Clone(a.Key), slices.Clone(a.Value)
+	m.Notify(a)
 }
 
 // mapAndKey resolves the map pointer and the key pointer that start the arguments of a map helper.
@@ -69,12 +95,14 @@ func mapLookup(m *emu.Machine, args [5]uint64) (uint64, error) {
 
 	if mm, ok := mp.(innerMaps); ok {
 		inner, found := mm.Inner(key)
+		report(m, MapAccess{Op: OpLookup, Map: mp, Key: key, Found: found})
 		if !found {
 			return 0, nil
 		}
 		return m.Handle(inner), nil
 	}
 	value, found := mp.Lookup(key)
+	report(m, MapAccess{Op: OpLookup, Map: mp, Key: key, Value: value, Found: found})
 	if !found {
 		return 0, nil
 	}
@@ -87,11 +115,14 @@ func mapLookupPerCPU(m *emu.Machine, args [5]uint64) (uint64, error) {
 		return 0, err
 	}
 
-	pc, ok := mp.(perCPUMap)
-	if !ok {
-		return 0, nil
+	var (
+		value []byte
+		found bool
+	)
+	if pc, ok := mp.(perCPUMap); ok {
+		value, found = pc.LookupCPU(key, uint32(args[2]))
 	}
-	value, found := pc.LookupCPU(key, uint32(args[2]))
+	report(m, MapAccess{Op: OpLookup, Map: mp, Key: key, Value: value, Found: found})
 	if !found {
 		return 0, nil
 	}
@@ -107,7 +138,9 @@ func mapUpdate(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return ErrnoResult(mp.Update(key, value, args[3]))
+	err = mp.Update(key, value, args[3])
+	report(m, MapAccess{Op: OpUpdate, Map: mp, Key: key, Value: value, Err: err})
+	return ErrnoResult(err)
 }
 
 func mapDelete(m *emu.Machine, args [5]uint64) (uint64, error) {
@@ -115,12 +148,17 @@ func mapDelete(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return ErrnoResult(mp.Delete(key))
+	err = mp.Delete(key)
+	report(m, MapAccess{Op: OpDelete, Map: mp, Key: key, Err: err})
+	return ErrnoResult(err)
 }
 
-// perfEventOutput reports the sample to the observer. The kernel puts it in the buffer of a CPU,
-// and refuses a CPU that has no slot in the array.
-func (k *Kernel) perfEventOutput(m *emu.Machine, args [5]uint64) (uint64, error) {
+// EventOutput is perf_event_output for a program whose context holds a packet, bpf_skb_event_output
+// and bpf_xdp_event_output: the flags carry how many bytes of the packet the sample gets after the
+// data the program gives, and the kernel refuses more than the packet has. It reports the sample to
+// the observer. The kernel puts it in the buffer of a CPU, and refuses a CPU that has no slot in
+// the array.
+func (k *Kernel) EventOutput(m *emu.Machine, args [5]uint64, pkt []byte) (uint64, error) {
 	mp, err := m.Map(args[1])
 	if err != nil {
 		return 0, err
@@ -134,6 +172,11 @@ func (k *Kernel) perfEventOutput(m *emu.Machine, args [5]uint64) (uint64, error)
 	if flags&^(perfIndexMask|perfCtxLenMask) != 0 {
 		return emu.EINVAL.Ret(), nil
 	}
+	size := (flags & perfCtxLenMask) >> perfCtxLenShift
+	if size > uint64(len(pkt)) {
+		return emu.EFAULT.Ret(), nil
+	}
+
 	cpu := uint32(flags & perfIndexMask)
 	if flags&perfIndexMask == perfCurrentCPU {
 		if err := k.need(state.AreaCPU); err != nil {
@@ -149,6 +192,6 @@ func (k *Kernel) perfEventOutput(m *emu.Machine, args [5]uint64) (uint64, error)
 	if err != nil {
 		return 0, err
 	}
-	m.Notify(PerfEvent{Map: mp, CPU: cpu, Data: slices.Clone(data)})
+	m.Notify(PerfEvent{Map: mp, CPU: cpu, Data: slices.Concat(data, pkt[:size])})
 	return 0, nil
 }

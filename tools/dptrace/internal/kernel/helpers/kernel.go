@@ -40,7 +40,6 @@ func (k *Kernel) Common() map[asm.BuiltinFunc]emu.Helper {
 		asm.FnMapUpdateElem:       emu.HelperFunc(mapUpdate),
 		asm.FnMapDeleteElem:       emu.HelperFunc(mapDelete),
 		asm.FnMapLookupPercpuElem: emu.HelperFunc(mapLookupPerCPU),
-		asm.FnPerfEventOutput:     emu.HelperFunc(k.perfEventOutput),
 		asm.FnCsumDiff:            emu.HelperFunc(csumDiff),
 		asm.FnKtimeGetNs:          emu.HelperFunc(k.ktimeGetNS),
 		asm.FnGetSmpProcessorId:   emu.HelperFunc(k.getSMPProcessorID),

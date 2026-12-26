@@ -23,10 +23,12 @@ type Slot struct {
 	Index uint32
 }
 
-// Collection holds the maps and programs of a spec. A program the emulator cannot run is not in
-// Programs: Unlinked says why, and Broken lists the program array slots that should have held it.
+// Collection holds the maps and programs of a spec. Specs are the specs of the maps, which have the
+// BTF types of their keys and values. A program the emulator cannot run is not in Programs:
+// Unlinked says why, and Broken lists the program array slots that should have held it.
 type Collection struct {
 	Maps     map[string]emu.Map
+	Specs    map[string]*ebpf.MapSpec
 	Programs map[string]*emu.Program
 	Unlinked map[string]error
 	Broken   map[Slot]string
@@ -43,21 +45,42 @@ type mapSetter interface {
 }
 
 // New creates the maps of spec for a kernel with cpus CPUs, the program running on cpu, and links
-// its programs. Every map starts with the contents the spec gives it.
-func New(spec *ebpf.CollectionSpec, cpus, cpu int) (*Collection, error) {
+// its programs. Every map starts with the contents the spec gives it, and a data section with the
+// values of its variables.
+//
+// A map pinned by name is shared by the collections of one node: when pins has a map with the name
+// the spec gives it (MapSpec.Name, which the loader may have changed from the key of the map in the
+// spec), the collection uses it as it is, and the ones it creates are added to pins. pins may be
+// nil.
+func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Collection, error) {
 	c := &Collection{
 		Maps:     make(map[string]emu.Map, len(spec.Maps)),
+		Specs:    spec.Maps,
 		Programs: make(map[string]*emu.Program, len(spec.Programs)),
 		Unlinked: make(map[string]error),
 		Broken:   make(map[Slot]string),
 	}
 
+	reused := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(spec.Maps)) {
-		mp, err := maptypes.New(spec.Maps[name], cpus, cpu)
+		ms := spec.Maps[name]
+		shared := ms.Pinning == ebpf.PinByName && pins != nil
+		if mp, ok := pins[MapName(name, ms)]; shared && ok {
+			if err := sameSizes(mp, ms); err != nil {
+				return nil, fmt.Errorf("map %s: %w", name, err)
+			}
+			c.Maps[name], reused[name] = mp, true
+			continue
+		}
+
+		mp, err := maptypes.New(ms, cpus, cpu)
 		if err != nil {
 			return nil, fmt.Errorf("map %s: %w", name, err)
 		}
 		c.Maps[name] = mp
+		if shared {
+			pins[MapName(name, ms)] = mp
+		}
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(spec.Programs)) {
@@ -70,18 +93,101 @@ func New(spec *ebpf.CollectionSpec, cpus, cpu int) (*Collection, error) {
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(spec.Maps)) {
-		if err := c.fill(name, spec.Maps[name]); err != nil {
+		if reused[name] {
+			continue
+		}
+
+		kvs, err := contents(spec, name)
+		if err != nil {
+			return nil, fmt.Errorf("map %s: %w", name, err)
+		}
+		if err := c.fill(name, kvs); err != nil {
 			return nil, fmt.Errorf("map %s: %w", name, err)
 		}
 	}
 	return c, nil
 }
 
-// fill puts the contents of a map spec in the map: values, or for the maps that hold them the
-// programs and maps the spec names.
-func (c *Collection) fill(name string, spec *ebpf.MapSpec) error {
+// MapName returns the name of the map the loader would create from the spec, which is the one the
+// kernel shows: the key of the map in the collection spec is the name in the object, and the loader
+// renames the maps that belong to one endpoint or device.
+func MapName(key string, spec *ebpf.MapSpec) string {
+	if spec != nil && spec.Name != "" {
+		return spec.Name
+	}
+	return key
+}
+
+// sameSizes checks that a map another collection made, and this one shares, has the same key and
+// value sizes as the spec says.
+func sameSizes(mp emu.Map, spec *ebpf.MapSpec) error {
+	if info := mp.Info(); info.KeySize != spec.KeySize || info.ValueSize != spec.ValueSize {
+		return fmt.Errorf("pinned by name with key and value sizes %d and %d, but another "+
+			"instance made it with %d and %d", spec.KeySize, spec.ValueSize, info.KeySize,
+			info.ValueSize)
+	}
+	return nil
+}
+
+// SetProgram puts the program in the slot of a program array of the collection, as the loader does
+// when it inserts a program the object keeps for another to call. A program the emulator could not
+// link leaves the slot empty and is remembered in Broken.
+func (c *Collection) SetProgram(mapName string, slot uint32, program string) error {
+	mp, ok := c.Maps[mapName].(programSetter)
+	if !ok {
+		return fmt.Errorf("%s is not a program array", mapName)
+	}
+
+	prog, ok := c.Programs[program]
+	if !ok {
+		if _, broken := c.Unlinked[program]; !broken {
+			return fmt.Errorf("no program %s", program)
+		}
+		c.Broken[Slot{Map: c.Maps[mapName], Index: slot}] = program
+		return nil
+	}
+	return mp.SetProgram(slot, prog)
+}
+
+// contents returns what the loader puts in a map. The spec of a data section keeps the values of
+// its variables apart from its contents, and the loader writes them over it.
+func contents(spec *ebpf.CollectionSpec, name string) ([]ebpf.MapKV, error) {
+	kvs := spec.Maps[name].Contents
+
+	var vars []*ebpf.VariableSpec
+	for _, v := range spec.Variables {
+		if v.SectionName == name {
+			vars = append(vars, v)
+		}
+	}
+	if len(vars) == 0 {
+		return kvs, nil
+	}
+
+	if len(kvs) != 1 {
+		return nil, fmt.Errorf("data section has %d entries, want 1", len(kvs))
+	}
+	data, ok := kvs[0].Value.([]byte)
+	if !ok {
+		return nil, fmt.Errorf("data section holds a %T, want bytes", kvs[0].Value)
+	}
+
+	data = slices.Clone(data)
+	for _, v := range vars {
+		end := int(v.Offset + v.Size())
+		if end > len(data) {
+			return nil, fmt.Errorf("variable %s exceeds the section", v.Name)
+		}
+		copy(data[v.Offset:end], v.Value)
+	}
+	return []ebpf.MapKV{{Key: kvs[0].Key, Value: data}}, nil
+}
+
+// fill puts the contents of a map in the map: values, or for the maps that hold them the programs
+// and maps the contents name.
+func (c *Collection) fill(name string, kvs []ebpf.MapKV) error {
 	mp := c.Maps[name]
-	for _, kv := range spec.Contents {
+	for _, kv := range kvs {
 		key, err := bytesOf(kv.Key, mp.Info().KeySize)
 		if err != nil {
 			return fmt.Errorf("key %v: %w", kv.Key, err)

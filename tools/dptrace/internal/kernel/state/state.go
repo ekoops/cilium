@@ -123,6 +123,40 @@ func (k *Kernel) Has(area Area) bool {
 	return false
 }
 
+// Describe says in a few words what the scenario gives for the area.
+func (k *Kernel) Describe(area Area) string {
+	if !k.Has(area) {
+		return "not given"
+	}
+
+	switch area {
+	case AreaCgroup:
+		return fmt.Sprintf("id %d, classid %d", k.Cgroup.ID, k.Cgroup.Classid)
+	case AreaClock:
+		if k.Clock.HZ != 0 {
+			return fmt.Sprintf("ktime_ns %d, hz %d", k.Clock.KtimeNS, k.Clock.HZ)
+		}
+		return fmt.Sprintf("ktime_ns %d", k.Clock.KtimeNS)
+	case AreaCPU:
+		return fmt.Sprint(*k.CPU)
+	case AreaDevices:
+		return fmt.Sprintf("%d devices", len(k.Devices))
+	case AreaForwarding:
+		return fmt.Sprintf("ipv4 %t, ipv6 %t", k.Forwarding.IPv4, k.Forwarding.IPv6)
+	case AreaNeighbors:
+		return fmt.Sprintf("%d neighbors", len(k.Neighbors))
+	case AreaNetns:
+		return fmt.Sprintf("cookie %d", k.Netns.Cookie)
+	case AreaRandom:
+		return fmt.Sprintf("seed %d", k.Random.Seed)
+	case AreaRoutes:
+		return fmt.Sprintf("%d routes", len(k.Routes))
+	case AreaSockets:
+		return fmt.Sprintf("%d sockets", len(k.Sockets))
+	}
+	return ""
+}
+
 // Validate checks the values and the references between the areas.
 func (k *Kernel) Validate() error {
 	var errs []error

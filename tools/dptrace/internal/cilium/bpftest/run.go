@@ -92,7 +92,7 @@ func runObject(ctx context.Context, data []byte, name string) (*suite.Object, er
 		return nil, errors.New("the object has no tests")
 	}
 
-	coll, err := collection.New(prepared.Spec, possibleCPUs, 0)
+	coll, err := collection.New(prepared.Spec, possibleCPUs, 0, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +268,7 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 	case ebpf.SchedCLS, ebpf.SchedACT:
 		out, err = testrun.RunTC(ctx, cfg, prog, testrun.Input{Data: data, Ctx: tcCtx})
 	case ebpf.XDP:
-		out, err = testrun.RunXDP(ctx, cfg, prog, data)
+		out, err = testrun.RunXDP(ctx, cfg, prog, testrun.XDPInput{Data: data})
 	default:
 		err = fmt.Errorf("program %s: %s programs are not supported yet", name, r.types[name])
 	}

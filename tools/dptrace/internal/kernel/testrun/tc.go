@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
@@ -17,17 +18,19 @@ const (
 	ethHeaderLen = 14
 	// The kernel takes a packet of at most a page less the head-room and the skb_shared_info it
 	// builds the skb with.
-	maxSKBPacket = 4096 - 64 - 320
-	loopback     = 1 // the ifindex of lo, the device the packet arrives on
-	maxGSOSegs   = 65535
-	maxWireLen   = 65536
+	maxSKBPacket  = 4096 - 64 - 320
+	maxGSOSegs    = 65535
+	maxWireLen    = 65536
+	tcContextSize = 192 // sizeof(struct __sk_buff)
 )
 
-// Input is what the caller gives: the packet, and the context as a program of the type sees it in
-// memory, or none.
+// Input is what the caller gives: the packet, the context as a program of the type sees it in
+// memory, or none, and the devices of the namespace besides the loopback. The packet arrives on the
+// device the ifindex member of the context names.
 type Input struct {
-	Data []byte
-	Ctx  []byte
+	Data    []byte
+	Ctx     []byte
+	Devices []Device
 }
 
 // The members of the context the kernel takes from the caller and gives back, and the ones it only
@@ -38,8 +41,30 @@ var (
 	tcInOnly = []string{"gso_size"}
 )
 
+// TCContext returns the context a caller gives a TC run, with the members the map names set to its
+// values. A member the kernel does not take from the caller is refused.
+func TCContext(members map[string]uint64) ([]byte, error) {
+	ctx := make([]byte, tcContextSize)
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		if !slices.Contains(tcBoth, name) && !slices.Contains(tcInOnly, name) {
+			return nil, fmt.Errorf("%s is not a member the caller of a test run gives", name)
+		}
+
+		off, size, _ := progtype.Member(name)
+		val := members[name]
+		if size < 8 && val >= 1<<(8*size) {
+			return nil, fmt.Errorf("%s: %d does not fit in %d bytes", name, val, size)
+		}
+		if err := emu.WriteLE(ctx[off:], size, val); err != nil {
+			return nil, err
+		}
+	}
+	return ctx, nil
+}
+
 // RunTC runs a TC program on a packet that starts with an Ethernet header, as it would arrive on
-// the loopback device. It returns the fault of the program as an *emu.Fault.
+// the device the context names, the loopback device by default. It returns the fault of the program
+// as an *emu.Fault.
 func RunTC(ctx context.Context, cfg Config, prog *emu.Program, in Input) (Output, error) {
 	if len(in.Data) < ethHeaderLen || len(in.Data) > maxSKBPacket {
 		return Output{}, fmt.Errorf("packet of %d bytes: want %d to %d: %w", len(in.Data),
@@ -72,15 +97,15 @@ func RunTC(ctx context.Context, cfg Config, prog *emu.Program, in Input) (Output
 }
 
 // setTCContext gives the members a program can read the value the kernel gives them: the ones the
-// caller supplies, and the ones the packet and the loopback device decide.
+// caller supplies, and the ones the packet and the device it arrives on decide.
 func setTCContext(skb *progtype.SKBuff, in Input) error {
 	given, err := parseTCContext(in.Ctx)
 	if err != nil {
 		return err
 	}
-	if given["ifindex"] > loopback {
-		return fmt.Errorf("ifindex %d: only the loopback device exists: %w", given["ifindex"],
-			emu.ENODEV)
+	dev, err := find(in.Devices, uint32(given["ifindex"]))
+	if err != nil {
+		return err
 	}
 
 	if len(in.Ctx) > 0 {
@@ -96,8 +121,8 @@ func setTCContext(skb *progtype.SKBuff, in Input) error {
 		}
 	}
 
-	given["ifindex"] = loopback
-	given["pkt_type"] = uint64(packetType(in.Data))
+	given["ifindex"] = uint64(dev.Ifindex)
+	given["pkt_type"] = uint64(packetType(in.Data, dev))
 	given["protocol"] = uint64(protocol(in.Data))
 	for _, name := range []string{"queue_mapping", "vlan_present", "vlan_tci", "vlan_proto",
 		"tc_index", "hash", "tc_classid", "napi_id", "tstamp_type"} {
@@ -152,21 +177,26 @@ func tcContextOut(skb *progtype.SKBuff, size int) []byte {
 	return out
 }
 
-// packetType is what eth_type_trans decides for the frame on lo, whose address is all zero.
-func packetType(frame []byte) int {
+// packetType is what eth_type_trans decides for the frame that arrives on the device: a multicast
+// address that is the device's broadcast address makes a broadcast, any other a multicast, and an
+// address that is not the device's own another host's.
+func packetType(frame []byte, dev Device) int {
 	const (
 		host      = 0
+		broadcast = 1
 		multicast = 2
 		otherHost = 3
 	)
 	dst := [6]byte(frame)
 	switch {
-	case dst == [6]byte{}:
-		return host
+	case dst[0]&1 != 0 && dst == dev.Broadcast:
+		return broadcast
 	case dst[0]&1 != 0:
 		return multicast
+	case dst != dev.MAC:
+		return otherHost
 	}
-	return otherHost
+	return host
 }
 
 // protocol is skb->protocol as eth_type_trans sets it, in network byte order like the member of the
