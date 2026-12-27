@@ -302,7 +302,7 @@ function pick(step) {
 function row(step) {
   const [kind, place, text] = describe(step);
   const tr = el("tr", kind);
-  tr.append(el("td", "loc", place), el("td", "text", text));
+  tr.append(el("td", "num", String(step.n)), el("td", "loc", place), el("td", "text", text));
   return tr;
 }
 

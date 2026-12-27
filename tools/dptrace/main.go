@@ -26,6 +26,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/server"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 	"github.com/cilium/cilium/tools/dptrace/internal/suite"
+	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
 func main() {
@@ -89,7 +90,10 @@ func checkCmd(bpfDir *string) *cobra.Command {
 }
 
 func runCmd(bpfDir *string) *cobra.Command {
-	var format string
+	var (
+		format string
+		step   int
+	)
 
 	c := &cobra.Command{
 		Use:   "run <scenario.yaml>",
@@ -113,6 +117,9 @@ func runCmd(bpfDir *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if cmd.Flags().Changed("step") {
+				return printStep(cmd, format, tr, step)
+			}
 			if err := printResult(cmd.OutOrStdout(), format, tr, render.Trace); err != nil {
 				return err
 			}
@@ -124,7 +131,24 @@ func runCmd(bpfDir *string) *cobra.Command {
 		},
 	}
 	addFormatFlag(c, &format)
+	c.Flags().IntVar(&step, "step", 0, "show only this step, numbered as in the full output")
 	return c
+}
+
+// printStep prints the step n of tr and nothing else of the run. The exit status is the one of the
+// whole run, so it says that the run stopped early, and the error says why, since the trace is not
+// printed.
+func printStep(cmd *cobra.Command, format string, tr *trace.Trace, n int) error {
+	l, err := tr.Find(n)
+	if err == nil {
+		err = printResult(cmd.OutOrStdout(), format, l, func(l trace.Located) string {
+			return render.Step(tr, l)
+		})
+	}
+	if tr.Error != nil {
+		err = errors.Join(err, fmt.Errorf("the run stopped early: %s", render.Failure(tr.Error)))
+	}
+	return err
 }
 
 func serveCmd(bpfDir *string) *cobra.Command {

@@ -48,6 +48,7 @@ type Recorder struct {
 	decode   Decoder
 	progs    map[*emu.Program]program
 	segments []Segment
+	steps    int          // the number of steps recorded
 	cur      *emu.Program // the program the next step belongs to, nil after a tail call
 	lines    []source.Line
 	last     source.Line // the last line recorded in the segment
@@ -190,6 +191,8 @@ func (r *Recorder) program(p *emu.Program) program {
 }
 
 func (r *Recorder) add(s Step) {
+	r.steps++
+	s.N = r.steps
 	seg := &r.segments[len(r.segments)-1]
 	seg.Steps = append(seg.Steps, s)
 }

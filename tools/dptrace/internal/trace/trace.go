@@ -6,7 +6,11 @@
 // the output of the tool.
 package trace
 
-import "github.com/cilium/cilium/tools/dptrace/internal/source"
+import (
+	"fmt"
+
+	"github.com/cilium/cilium/tools/dptrace/internal/source"
+)
 
 // Version is the version of the JSON schema.
 const Version = 1
@@ -55,14 +59,48 @@ type Segment struct {
 	Steps []Step `json:"steps"`
 }
 
-// Step is one thing that happened in a segment: exactly one field is set.
+// Step is one thing that happened in a segment. N numbers it in the run, from 1 and across tail
+// calls. Exactly one of the other fields is set.
 type Step struct {
+	N        int          `json:"n"`
 	Line     *source.Line `json:"line,omitempty"` // entered
 	Helper   *Helper      `json:"helper,omitempty"`
 	Map      *MapAccess   `json:"map,omitempty"`
 	TailCall *TailCall    `json:"tail_call,omitempty"`
 	Event    *Event       `json:"event,omitempty"`
 	Packet   *Packet      `json:"packet,omitempty"` // changed
+}
+
+// Located is a step with the program it ran in.
+type Located struct {
+	Ref
+	Step
+}
+
+// StepCount is the number of steps of the run, which are numbered 1 to that.
+func (t *Trace) StepCount() int {
+	count := 0
+	for _, seg := range t.Segments {
+		count += len(seg.Steps)
+	}
+	return count
+}
+
+// Find returns the step numbered n.
+func (t *Trace) Find(n int) (Located, error) {
+	for _, seg := range t.Segments {
+		for _, s := range seg.Steps {
+			if s.N == n {
+				return Located{Ref: seg.Ref, Step: s}, nil
+			}
+		}
+	}
+
+	if count := t.StepCount(); count > 0 {
+		return Located{}, fmt.Errorf("step %d does not exist: the steps are numbered 1 to %d",
+			n, count)
+	}
+	return Located{}, fmt.Errorf("step %d does not exist: the run has no steps", n)
 }
 
 // Helper is a helper call. The arguments and the result are hex; a negated error number as a result
