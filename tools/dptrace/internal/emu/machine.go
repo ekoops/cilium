@@ -95,6 +95,7 @@ func New(mem *Memory, cfg Config) *Machine {
 	}
 	for i := range m.stacks {
 		m.stacks[i] = mem.Add(fmt.Sprintf("stack of frame %d", i), make([]byte, stackSize))
+		m.stacks[i].SetOrigin(stackSize)
 	}
 	return m
 }
@@ -151,7 +152,7 @@ func (m *Machine) loop() (uint64, error) {
 			}
 		}
 		if m.obs != nil {
-			m.obs.Insn(f.prog, index)
+			m.obs.Insn(m, f.prog, index)
 		}
 
 		f.pc++

@@ -131,13 +131,13 @@ func (m *Machine) callHelper(f *frame, in *inst) error {
 	if !ok {
 		return &HelperError{Func: fn, Err: ErrNoHelper}
 	}
-	args := [5]uint64(f.regs[1:6])
+	args, call := [5]uint64(f.regs[1:6]), m.insns-1
 	ret, err := h.Call(m, args)
 	if err != nil {
 		return &HelperError{Func: fn, Err: err}
 	}
 	f.regs[0] = ret
-	m.Notify(HelperCall{Func: fn, Args: args, Ret: ret})
+	m.Notify(HelperCall{Func: fn, Args: args, Ret: ret, Insn: call})
 	return nil
 }
 

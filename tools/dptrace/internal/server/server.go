@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-// Package server serves the web page and answers its requests: it checks and runs scenarios and
-// gives the source files that a trace points to. Its answers are JSON, the errors too, except the
-// page and the source files.
+// Package server serves the web page and answers its requests: it checks and runs scenarios,
+// reports the state at a step of a run and gives the source files that a trace points to. Its
+// answers are JSON, the errors too, except the page and the source files.
 package server
 
 import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/check"
+	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 )
@@ -60,6 +63,7 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	route(mux, http.MethodPost, "/api/check", s.serveCheck)
 	route(mux, http.MethodPost, "/api/run", s.serveRun)
+	route(mux, http.MethodPost, "/api/state", s.serveState)
 	route(mux, http.MethodGet, "/api/source", s.serveSource)
 	route(mux, http.MethodGet, "/{$}", servePage("index.html"))
 	route(mux, http.MethodGet, "/app.js", servePage("app.js"))
@@ -147,6 +151,34 @@ func (s *Server) serveRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	replyJSON(w, tr)
+}
+
+// serveState answers with the report of the step in the query: what it changed, and the parts of
+// the state that the query asks for. The report holds the error when the run stopped early.
+func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	step, err := strconv.Atoi(query.Get("step"))
+	if err != nil {
+		badRequest(w, fmt.Errorf("step: want the number of a step, not %q", query.Get("step")))
+		return
+	}
+	parts, err := inspect.Parse(query.Get("output"))
+	if err != nil {
+		badRequest(w, fmt.Errorf("output: %w", err))
+		return
+	}
+	sc, ok := readScenario(w, r)
+	if !ok {
+		return
+	}
+
+	opts := sim.Options{MaxInsns: maxInsns}
+	_, report, err := sim.Inspect(r.Context(), s.prep, sc, opts, step, parts)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	replyJSON(w, report)
 }
 
 func (s *Server) serveSource(w http.ResponseWriter, r *http.Request) {

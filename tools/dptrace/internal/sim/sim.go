@@ -18,6 +18,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/tc"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/xdp"
@@ -66,6 +67,57 @@ func Run(
 	sc *scenario.Scenario,
 	opts Options,
 ) (*trace.Trace, error) {
+	l, err := load(prep, sc)
+	if err != nil {
+		return nil, err
+	}
+
+	rec := trace.NewRecorder(newNamer(l.world), l.world.Decode)
+	verdict, err := l.run(ctx, rec, func(c inspect.Context) { rec.Watch(c.Packet) }, opts)
+	if err != nil && !isFault(err) {
+		return nil, err
+	}
+
+	rec.Finish()
+	tr := &trace.Trace{
+		Version:     trace.Version,
+		Packet:      &trace.Packet{Summary: packet.Summary(l.data)},
+		Segments:    rec.Segments(),
+		Assumptions: assumptions(sc.Kernel, arrival(l.typ, sc.Ctx), rec.Read()),
+		Warnings:    warnings(check.Run(sc.Kernel, l.world.Graph)),
+		Error:       rec.Error(err),
+	}
+	if tr.Error == nil {
+		tr.Verdict = verdict
+		if verdict.Code == redirectVerdict(l.typ) {
+			tr.Verdict.Redirect = rec.Redirect()
+			if r := tr.Verdict.Redirect; r != nil {
+				r.Device = deviceName(sc.Kernel, r.Ifindex)
+			}
+		}
+	}
+	return tr, nil
+}
+
+// isFault tells whether a run ended in a fault of the emulator, which is a result of the run, from
+// a failure to run it.
+func isFault(err error) bool {
+	_, fault := errors.AsType[*emu.Fault](err)
+	return fault
+}
+
+// loaded is a scenario ready to run: its instances loaded and filled, and what the run starts with.
+type loaded struct {
+	sc      *scenario.Scenario
+	world   *World
+	prog    *emu.Program
+	typ     ebpf.ProgramType
+	data    []byte
+	devices []testrun.Device
+}
+
+// load prepares a run. Each call loads the instances anew, so that two runs share no state.
+func load(prep Preparer, sc *scenario.Scenario) (*loaded, error) {
 	if sc.Start == nil || sc.Packet == nil {
 		return nil, errors.New("the scenario needs a start and a packet to run")
 	}
@@ -85,49 +137,35 @@ func Run(
 	if err != nil {
 		return nil, err
 	}
-
-	rec := trace.NewRecorder(newNamer(w), w.Decode)
-	k := helpers.New(sc.Kernel)
-	cfg := testrun.Config{
-		TCHelpers: func(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
-			rec.Watch(skb.Packet)
-			return tc.Helpers(k, skb)
-		},
-		XDPHelpers: func(md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {
-			rec.Watch(md.Packet)
-			return xdp.Helpers(k, md)
-		},
-		Observer: rec,
-		MaxInsns: opts.MaxInsns,
-	}
 	devices, err := testDevices(sc.Kernel)
 	if err != nil {
 		return nil, err
 	}
-	verdict, err := runProgram(ctx, cfg, prog, typ, data, sc.Ctx, devices)
-	if _, fault := errors.AsType[*emu.Fault](err); err != nil && !fault {
-		return nil, err
-	}
+	return &loaded{sc: sc, world: w, prog: prog, typ: typ, data: data, devices: devices}, nil
+}
 
-	rec.Finish()
-	tr := &trace.Trace{
-		Version:     trace.Version,
-		Packet:      &trace.Packet{Summary: packet.Summary(data)},
-		Segments:    rec.Segments(),
-		Assumptions: assumptions(sc.Kernel, arrival(typ, sc.Ctx), rec.Read()),
-		Warnings:    warnings(check.Run(sc.Kernel, w.Graph)),
-		Error:       rec.Error(err),
+// run runs the start program with obs watching it. watch gets the context the program runs with, as
+// soon as it exists.
+func (l *loaded) run(
+	ctx context.Context,
+	obs emu.Observer,
+	watch func(inspect.Context),
+	opts Options,
+) (*trace.Verdict, error) {
+	k := helpers.New(l.sc.Kernel)
+	cfg := testrun.Config{
+		TCHelpers: func(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
+			watch(skb)
+			return tc.Helpers(k, skb)
+		},
+		XDPHelpers: func(md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {
+			watch(md)
+			return xdp.Helpers(k, md)
+		},
+		Observer: obs,
+		MaxInsns: opts.MaxInsns,
 	}
-	if tr.Error == nil {
-		tr.Verdict = verdict
-		if verdict.Code == redirectVerdict(typ) {
-			tr.Verdict.Redirect = rec.Redirect()
-			if r := tr.Verdict.Redirect; r != nil {
-				r.Device = deviceName(sc.Kernel, r.Ifindex)
-			}
-		}
-	}
-	return tr, nil
+	return runProgram(ctx, cfg, l.prog, l.typ, l.data, l.sc.Ctx, l.devices)
 }
 
 // start returns the program a run starts in, and its type.

@@ -57,7 +57,7 @@ func forEachMapElem(m *emu.Machine, args [5]uint64) (uint64, error) {
 		count++
 		var ret uint64
 		ret, err = m.CallFunc(callback, [5]uint64{
-			args[0], m.Memory().Add("map key", key).Base, valueAddr(m, value), ctx,
+			args[0], mapBytes(m, mp, "map key", key), mapBytes(m, mp, "map value", value), ctx,
 		})
 		return err != nil || ret != 0
 	})

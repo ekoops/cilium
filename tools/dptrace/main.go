@@ -21,12 +21,12 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/cilium"
 	"github.com/cilium/cilium/tools/dptrace/internal/cilium/bpftest"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
 	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/server"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 	"github.com/cilium/cilium/tools/dptrace/internal/suite"
-	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
 func main() {
@@ -93,6 +93,7 @@ func runCmd(bpfDir *string) *cobra.Command {
 	var (
 		format string
 		step   int
+		output string
 	)
 
 	c := &cobra.Command{
@@ -101,6 +102,10 @@ func runCmd(bpfDir *string) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := checkFormat(format); err != nil {
+				return err
+			}
+			parts, err := outputParts(cmd, output)
+			if err != nil {
 				return err
 			}
 			sc, err := loadScenario(args[0])
@@ -113,12 +118,14 @@ func runCmd(bpfDir *string) *cobra.Command {
 			}
 			defer closeObjects()
 
-			tr, err := sim.Run(cmd.Context(), cilium.Preparer{Objects: objects}, sc, sim.Options{})
+			prep := cilium.Preparer{Objects: objects}
+			if cmd.Flags().Changed("step") {
+				return printStep(cmd, format, prep, sc, step, parts)
+			}
+
+			tr, err := sim.Run(cmd.Context(), prep, sc, sim.Options{})
 			if err != nil {
 				return err
-			}
-			if cmd.Flags().Changed("step") {
-				return printStep(cmd, format, tr, step)
 			}
 			if err := printResult(cmd.OutOrStdout(), format, tr, render.Trace); err != nil {
 				return err
@@ -131,18 +138,44 @@ func runCmd(bpfDir *string) *cobra.Command {
 		},
 	}
 	addFormatFlag(c, &format)
-	c.Flags().IntVar(&step, "step", 0, "show only this step, numbered as in the full output")
+	c.Flags().IntVar(&step, "step", 0,
+		"show only this step, numbered as in the full output, and what it changed")
+	c.Flags().StringVar(&output, "output", "",
+		"with --step, the parts of the state to show, separated by commas: "+inspect.PartNames())
 	return c
 }
 
-// printStep prints the step n of tr and nothing else of the run. The exit status is the one of the
-// whole run, so it says that the run stopped early, and the error says why, since the trace is not
-// printed.
-func printStep(cmd *cobra.Command, format string, tr *trace.Trace, n int) error {
-	l, err := tr.Find(n)
-	if err == nil {
-		err = printResult(cmd.OutOrStdout(), format, l, func(l trace.Located) string {
-			return render.Step(tr, l)
+// outputParts reads the list of --output.
+func outputParts(cmd *cobra.Command, list string) ([]inspect.Spec, error) {
+	if cmd.Flags().Changed("output") && !cmd.Flags().Changed("step") {
+		return nil, errors.New("--output needs --step")
+	}
+	parts, err := inspect.Parse(list)
+	if err != nil {
+		return nil, fmt.Errorf("--output: %w", err)
+	}
+	return parts, nil
+}
+
+// printStep prints the step n of the run, what it changed and the parts asked for, and nothing else
+// of the run. The exit status is the one of the whole run, so it says that the run stopped early,
+// and the error says why, since the trace is not printed.
+func printStep(
+	cmd *cobra.Command,
+	format string,
+	prep sim.Preparer,
+	sc *scenario.Scenario,
+	n int,
+	parts []inspect.Spec,
+) error {
+	tr, report, err := sim.Inspect(cmd.Context(), prep, sc, sim.Options{}, n, parts)
+	if tr == nil {
+		return err
+	}
+
+	if report != nil {
+		err = printResult(cmd.OutOrStdout(), format, report, func(r *inspect.Report) string {
+			return render.State(tr, r)
 		})
 	}
 	if tr.Error != nil {

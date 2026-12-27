@@ -28,6 +28,17 @@ func (p *Program) Instructions() asm.Instructions {
 	return p.insns
 }
 
+// Function is the name of the function that holds instruction index: the symbol of the closest
+// instruction at or before it, or the name of the program when none has one.
+func (p *Program) Function(index int) string {
+	for i := min(index, len(p.insns)-1); i >= 0; i-- {
+		if symbol := p.insns[i].Symbol(); symbol != "" {
+			return symbol
+		}
+	}
+	return p.name
+}
+
 // Link resolves what the instructions refer to: jump and call targets, and the maps in maps by the
 // name the instructions give them. An instruction the emulator does not run is an error here,
 // before any run starts.

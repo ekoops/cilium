@@ -46,18 +46,21 @@ type ContextLayout interface {
 	Store(off uint64, size int, val uint64) error
 }
 
-// Observer is told about a run as it happens. Insn comes before each instruction. Event gets a
-// HelperCall or a TailCall from the machine, and whatever else a helper reports with Notify.
+// Observer is told about a run as it happens. Insn comes before each instruction, with the machine
+// as it is when the instruction is about to run: an observer may read it, not change it. Event gets
+// a HelperCall or a TailCall from the machine, and whatever else a helper reports with Notify.
 type Observer interface {
-	Insn(p *Program, index int)
+	Insn(m *Machine, p *Program, index int)
 	Event(e any)
 }
 
-// HelperCall is the event for a helper call that returned.
+// HelperCall is the event for a helper call that returned. Insn is how many instructions had run
+// before the call instruction itself: a helper that runs callbacks returns after more.
 type HelperCall struct {
 	Func asm.BuiltinFunc
 	Args [5]uint64
 	Ret  uint64
+	Insn uint64
 }
 
 // TailCall is the event for a tail call. When it failed, Target is nil, Err says why and the

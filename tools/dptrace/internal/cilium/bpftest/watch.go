@@ -20,7 +20,7 @@ type watcher struct {
 	hit    string // the program of the first such call
 }
 
-func (w *watcher) Insn(*emu.Program, int) {}
+func (w *watcher) Insn(*emu.Machine, *emu.Program, int) {}
 
 func (w *watcher) Event(e any) {
 	tc, ok := e.(emu.TailCall)

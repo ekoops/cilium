@@ -17,13 +17,16 @@ const (
 	highSlot  = 1 << 32 // the address space each region above 4 GiB gets for itself
 )
 
-// Region is a range of addresses backed by bytes, or by a context layout.
+// Region is a range of addresses backed by bytes, or by a context layout. Map is the map that holds
+// the bytes, for a region that a helper made out of a key or a value of one.
 type Region struct {
 	Name   string
 	Base   uint64
+	Map    Map
 	data   []byte
 	layout ContextLayout
 	lo, hi uint64
+	origin uint64
 }
 
 // Window limits the accessible bytes of the region to data[lo:hi].
@@ -34,6 +37,11 @@ func (r *Region) Window(lo, hi int) error {
 	}
 	r.lo, r.hi = uint64(lo), uint64(hi)
 	return nil
+}
+
+// SetOrigin sets the offset in the region that Machine.Locate counts from.
+func (r *Region) SetOrigin(off int) {
+	r.origin = uint64(off)
 }
 
 // Memory is an address space made of regions, spaced so that running off the end of one does not
@@ -126,18 +134,25 @@ func (m *Memory) Bytes(addr uint64, n int) ([]byte, error) {
 	return r.data[off:end:end], nil
 }
 
-func (m *Memory) find(addr uint64, size int, verb string) (*Region, uint64, error) {
+// region returns the region with the highest base at or below addr, and the offset from its base.
+func (m *Memory) region(addr uint64) (*Region, uint64) {
 	i, found := slices.BinarySearchFunc(m.regions, addr, compareBase)
 	if !found {
 		i--
 	}
 	if i < 0 {
+		return nil, 0
+	}
+	return m.regions[i], addr - m.regions[i].Base
+}
+
+func (m *Memory) find(addr uint64, size int, verb string) (*Region, uint64, error) {
+	r, off := m.region(addr)
+	if r == nil {
 		return nil, 0, fmt.Errorf("%w: %s of %d bytes at %#x, which is unmapped",
 			ErrBadAccess, verb, size, addr)
 	}
 
-	r := m.regions[i]
-	off := addr - r.Base
 	if off < r.lo || off > r.hi || uint64(size) > r.hi-off {
 		return nil, 0, fmt.Errorf(
 			"%w: %s of %d bytes at %#x, offset %d of %s, which allows [%d, %d)",

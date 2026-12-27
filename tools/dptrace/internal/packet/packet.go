@@ -302,14 +302,14 @@ func (i *ICMP) layers(ip *network) ([]gopacket.SerializableLayer, error) {
 	return ls, icmp.SetNetworkLayerForChecksum(ip.layer)
 }
 
-// field is one value of a layer, such as the ttl of IPv4.
-type field struct{ name, value string }
+// Field is one value of a header, such as the ttl of IPv4. The value is never empty.
+type Field struct{ Name, Value string }
 
 // layer is what a packet says in one of its headers: a short form, and the fields Diff compares.
 type layer struct {
 	name    string
 	summary string
-	fields  []field
+	fields  []Field
 }
 
 // Summary describes the packet in a line: its headers, then its length.
@@ -338,9 +338,9 @@ func Diff(before, after []byte) string {
 	var changes []string
 	for i := range b {
 		for j, f := range b[i].fields {
-			if now := a[i].fields[j].value; now != f.value {
+			if now := a[i].fields[j].Value; now != f.Value {
 				changes = append(changes,
-					fmt.Sprintf("%s.%s %s -> %s", b[i].name, f.name, f.value, now))
+					fmt.Sprintf("%s.%s %s -> %s", b[i].name, f.Name, f.Value, now))
 			}
 		}
 	}
@@ -420,14 +420,14 @@ func arpSummary(a *layers.ARP) string {
 	return fmt.Sprintf("arp op %d", a.Operation)
 }
 
-func fields(pairs ...any) []field {
-	out := make([]field, 0, len(pairs)/2)
+func fields(pairs ...any) []Field {
+	out := make([]Field, 0, len(pairs)/2)
 	for i := 0; i < len(pairs); i += 2 {
 		value := fmt.Sprint(pairs[i+1])
 		if value == "" {
 			value = "-"
 		}
-		out = append(out, field{pairs[i].(string), value})
+		out = append(out, Field{pairs[i].(string), value})
 	}
 	return out
 }

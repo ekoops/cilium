@@ -82,9 +82,11 @@ func mapAndKey(m *emu.Machine, mapPtr, keyPtr uint64) (emu.Map, []byte, error) {
 	return mp, key, err
 }
 
-// valueAddr gives a program a pointer to a value that lives in a map.
-func valueAddr(m *emu.Machine, value []byte) uint64 {
-	return m.Memory().Add("map value", value).Base
+// mapBytes gives a program a pointer to a key or a value, as what says, that lives in the map mp.
+func mapBytes(m *emu.Machine, mp emu.Map, what string, b []byte) uint64 {
+	r := m.Memory().Add(what, b)
+	r.Map = mp
+	return r.Base
 }
 
 func mapLookup(m *emu.Machine, args [5]uint64) (uint64, error) {
@@ -106,7 +108,7 @@ func mapLookup(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if !found {
 		return 0, nil
 	}
-	return valueAddr(m, value), nil
+	return mapBytes(m, mp, "map value", value), nil
 }
 
 func mapLookupPerCPU(m *emu.Machine, args [5]uint64) (uint64, error) {
@@ -126,7 +128,7 @@ func mapLookupPerCPU(m *emu.Machine, args [5]uint64) (uint64, error) {
 	if !found {
 		return 0, nil
 	}
-	return valueAddr(m, value), nil
+	return mapBytes(m, mp, "map value", value), nil
 }
 
 func mapUpdate(m *emu.Machine, args [5]uint64) (uint64, error) {

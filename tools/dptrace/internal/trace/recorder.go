@@ -40,6 +40,9 @@ type program struct {
 	lines []source.Line
 }
 
+// location is where a step sits in the segments.
+type location struct{ segment, step int }
+
 // Recorder is the observer that records a run. It stops recording at a tail call into a program
 // that could not be linked: the machine goes on as it does for an empty slot, but from there it
 // does not do what the kernel would.
@@ -49,6 +52,8 @@ type Recorder struct {
 	progs    map[*emu.Program]program
 	segments []Segment
 	steps    int          // the number of steps recorded
+	insns    uint64       // the number of instructions started
+	open     *location    // the line step that has not ended yet
 	cur      *emu.Program // the program the next step belongs to, nil after a tail call
 	lines    []source.Line
 	last     source.Line // the last line recorded in the segment
@@ -58,6 +63,7 @@ type Recorder struct {
 
 	packetNow  func() []byte // the packet as it is now, or nil
 	packetSeen []byte        // the packet at the last step that said what it was
+	packetAt   uint64        // the instructions that had run then
 	redirect   *helpers.Redirect
 }
 
@@ -81,11 +87,12 @@ func (r *Recorder) Watch(now func() []byte) {
 	r.packetNow, r.packetSeen = now, slices.Clone(now())
 }
 
-// Finish records what the last lines of the run changed in the packet.
+// Finish records what the last lines of the run changed in the packet, and ends the last line.
 func (r *Recorder) Finish() {
 	if r.failure == nil && len(r.segments) > 0 {
-		r.checkPacket()
+		r.checkPacket(r.insns)
 	}
+	r.endLine(r.insns)
 }
 
 // Redirect returns where the last redirect helper that took effect sent the packet, or nil.
@@ -123,7 +130,8 @@ func (r *Recorder) Error(err error) *Error {
 	return r.describe(err)
 }
 
-func (r *Recorder) Insn(p *emu.Program, index int) {
+func (r *Recorder) Insn(_ *emu.Machine, p *emu.Program, index int) {
+	r.insns++
 	if r.failure != nil {
 		return
 	}
@@ -136,13 +144,15 @@ func (r *Recorder) Insn(p *emu.Program, index int) {
 		return
 	}
 	r.last = line
-	r.checkPacket()
-	r.add(Step{Line: &line})
+	start := r.insns - 1
+	r.checkPacket(start)
+	r.endLine(start)
+	r.add(Step{Line: &line, Insns: Span{Start: start}})
 }
 
 // checkPacket records the change of the packet since the last time, whoever made it: the lines
-// before the one about to be recorded did.
-func (r *Recorder) checkPacket() {
+// before the one about to be recorded did. at is how many instructions have run.
+func (r *Recorder) checkPacket(at uint64) {
 	if r.packetNow == nil {
 		return
 	}
@@ -150,8 +160,27 @@ func (r *Recorder) checkPacket() {
 	if bytes.Equal(now, r.packetSeen) {
 		return
 	}
-	r.add(Step{Packet: &Packet{Summary: packet.Diff(r.packetSeen, now)}})
-	r.packetSeen = slices.Clone(now)
+	r.add(Step{
+		Packet: &Packet{Summary: packet.Diff(r.packetSeen, now)},
+		Insns:  Span{Start: at, End: at},
+		Since:  r.packetAt,
+	})
+	r.packetSeen, r.packetAt = slices.Clone(now), at
+}
+
+// endLine ends the line step that has not ended yet, if there is one, after end instructions.
+func (r *Recorder) endLine(end uint64) {
+	if r.open == nil {
+		return
+	}
+	r.segments[r.open.segment].Steps[r.open.step].Insns.End = end
+	r.open = nil
+}
+
+// call is the span of the call instruction that is running. It is right for the helpers that run no
+// callbacks.
+func (r *Recorder) call() Span {
+	return Span{Start: r.insns - 1, End: r.insns}
 }
 
 func (r *Recorder) Event(e any) {
@@ -165,10 +194,10 @@ func (r *Recorder) Event(e any) {
 	case emu.TailCall:
 		r.tailCall(e)
 	case helpers.MapAccess:
-		r.add(Step{Map: r.mapAccess(e)})
+		r.add(Step{Map: r.mapAccess(e), Insns: r.call()})
 		r.replaced = true
 	case helpers.PerfEvent:
-		r.add(Step{Event: r.event(e)})
+		r.add(Step{Event: r.event(e), Insns: r.call()})
 		r.replaced = true
 	case helpers.Redirect:
 		r.redirect = &e
@@ -195,6 +224,9 @@ func (r *Recorder) add(s Step) {
 	s.N = r.steps
 	seg := &r.segments[len(r.segments)-1]
 	seg.Steps = append(seg.Steps, s)
+	if s.Line != nil {
+		r.open = &location{segment: len(r.segments) - 1, step: len(seg.Steps) - 1}
+	}
 }
 
 func (r *Recorder) mapName(m emu.Map) string {
@@ -218,11 +250,15 @@ func (r *Recorder) helperCall(e emu.HelperCall) {
 	for i := range args {
 		args[i] = hexValue(e.Args[i])
 	}
-	r.add(Step{Helper: &Helper{Name: helpers.Name(e.Func), Args: args, Result: result(e.Ret)}})
+	r.add(Step{
+		Helper: &Helper{Name: helpers.Name(e.Func), Args: args, Result: result(e.Ret)},
+		Insns:  Span{Start: e.Insn, End: r.insns},
+	})
 }
 
 func (r *Recorder) tailCall(e emu.TailCall) {
-	r.checkPacket()
+	call := r.call()
+	r.checkPacket(call.Start)
 	tc := &TailCall{Map: r.mapName(e.Map), Slot: e.Slot}
 	var stop error
 	switch {
@@ -237,12 +273,14 @@ func (r *Recorder) tailCall(e emu.TailCall) {
 	default:
 		tc.Failed = e.Err.Error()
 	}
-	r.add(Step{TailCall: tc})
+	r.add(Step{TailCall: tc, Insns: call})
 
 	if e.Target != nil {
+		r.endLine(call.Start)
 		r.cur = nil
 	}
 	if stop != nil {
+		r.endLine(call.End)
 		ref := r.program(r.cur).ref
 		r.failure = &Error{Message: stop.Error(), Program: &ref}
 		if line := r.last; !line.IsZero() {

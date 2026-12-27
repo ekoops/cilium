@@ -8,6 +8,8 @@ package progtype
 import (
 	"encoding/binary"
 	"fmt"
+	"iter"
+	"math/bits"
 	"strconv"
 	"strings"
 
@@ -36,35 +38,46 @@ type field struct {
 	name  string
 	off   int
 	size  int
-	write bool // a TC program may write it, with a 4-byte access unless exact says otherwise
-	exact int  // the only access size allowed; zero means reads of any smaller size are fine
-	array bool // an access of any size inside it is fine
+	write bool   // a TC program may write it, with a 4-byte access unless exact says otherwise
+	exact int    // the only access size allowed; zero means reads of any smaller size are fine
+	array bool   // an access of any size inside it is fine
+	show  format // how Members gives it
 }
+
+// format is how a member reads as text.
+type format int
+
+const (
+	decimal format = iota
+	hex
+	etherType // a 16-bit Ethernet type in network byte order, as the context holds it
+	hidden    // not given: a pointer, which the packet says better
+)
 
 var skbFields = []field{
 	{name: "len", off: offLen, size: 4},
 	{name: "pkt_type", off: 4, size: 4},
-	{name: "mark", off: 8, size: 4, write: true},
+	{name: "mark", off: 8, size: 4, write: true, show: hex},
 	{name: "queue_mapping", off: 12, size: 4, write: true},
-	{name: "protocol", off: 16, size: 4},
+	{name: "protocol", off: 16, size: 4, show: etherType},
 	{name: "vlan_present", off: 20, size: 4},
 	{name: "vlan_tci", off: 24, size: 4},
-	{name: "vlan_proto", off: 28, size: 4},
-	{name: "priority", off: 32, size: 4, write: true},
+	{name: "vlan_proto", off: 28, size: 4, show: etherType},
+	{name: "priority", off: 32, size: 4, write: true, show: hex},
 	{name: "ingress_ifindex", off: 36, size: 4},
 	{name: "ifindex", off: 40, size: 4},
 	{name: "tc_index", off: 44, size: 4, write: true},
-	{name: "cb", off: 48, size: 20, write: true, array: true},
-	{name: "hash", off: 68, size: 4},
-	{name: "tc_classid", off: 72, size: 4, write: true},
-	{name: "data", off: offData, size: 4, exact: 4},
-	{name: "data_end", off: offDataEnd, size: 4, exact: 4},
+	{name: "cb", off: 48, size: 20, write: true, array: true, show: hex},
+	{name: "hash", off: 68, size: 4, show: hex},
+	{name: "tc_classid", off: 72, size: 4, write: true, show: hex},
+	{name: "data", off: offData, size: 4, exact: 4, show: hidden},
+	{name: "data_end", off: offDataEnd, size: 4, exact: 4, show: hidden},
 	{name: "napi_id", off: 84, size: 4},
-	{name: "data_meta", off: offDataMeta, size: 4, exact: 4},
+	{name: "data_meta", off: offDataMeta, size: 4, exact: 4, show: hidden},
 	{name: "tstamp", off: 152, size: 8, write: true, exact: 8},
 	{name: "wire_len", off: 160, size: 4},
 	{name: "gso_segs", off: 164, size: 4},
-	{name: "sk", off: 168, size: 8, exact: 8},
+	{name: "sk", off: 168, size: 8, exact: 8, show: hidden},
 	{name: "gso_size", off: 176, size: 4},
 	{name: "tstamp_type", off: 180, size: 1, exact: 1},
 	{name: "hwtstamp", off: 184, size: 8, exact: 8},
@@ -122,6 +135,7 @@ func (s *SKBuff) SetPacket(meta, data, end int) error {
 		return err
 	}
 
+	s.packet.SetOrigin(data)
 	s.meta, s.data, s.end = meta, data, end
 	base := s.packet.Base
 	s.put(offLen, uint64(end-data))
@@ -152,6 +166,43 @@ func (s *SKBuff) Get(name string) (uint64, bool) {
 	}
 	v, err := emu.ReadLE(s.buf[off:], size)
 	return v, err == nil
+}
+
+// Members gives the members that hold a number and have a value, in the order of struct __sk_buff,
+// as their name and their value in text. An array gives its elements, such as cb[2]. The pointers
+// are left out. Zero is "0" in every format.
+func (s *SKBuff) Members() iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for i := range skbFields {
+			f := &skbFields[i]
+			if f.show == hidden {
+				continue
+			}
+
+			step := f.size
+			if f.array {
+				step = 4
+			}
+			for off := f.off; off < f.off+f.size; off += step {
+				name := f.element(off)
+				if v, ok := s.Get(name); ok && !yield(name, f.text(v)) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (f *field) text(v uint64) string {
+	switch {
+	case v == 0:
+		return "0"
+	case f.show == hex:
+		return "0x" + strconv.FormatUint(v, 16)
+	case f.show == etherType:
+		return fmt.Sprintf("0x%04x", bits.ReverseBytes16(uint16(v)))
+	}
+	return strconv.FormatUint(v, 10)
 }
 
 // Member returns where a member that holds a number sits in the context, and its size. For an

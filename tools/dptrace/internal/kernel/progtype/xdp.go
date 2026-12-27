@@ -5,6 +5,7 @@ package progtype
 
 import (
 	"fmt"
+	"iter"
 	"strconv"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
@@ -78,6 +79,16 @@ func (x *XDPMD) Len() int {
 	return x.end - x.data
 }
 
+// Members gives the members of struct xdp_md that hold a number, as their name and their value in
+// text, without the pointers.
+func (x *XDPMD) Members() iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		if yield("ingress_ifindex", strconv.FormatUint(uint64(x.ingress), 10)) {
+			yield("rx_queue_index", strconv.Itoa(xdpRxQueueIndex))
+		}
+	}
+}
+
 // Output is what BPF_PROG_TEST_RUN returns as the packet: the metadata comes first.
 func (x *XDPMD) Output() []byte {
 	return x.buf[x.meta:x.end]
@@ -87,6 +98,7 @@ func (x *XDPMD) setPacket(meta, data, end int) error {
 	if err := x.frame.Window(meta, end); err != nil {
 		return err
 	}
+	x.frame.SetOrigin(data)
 	x.meta, x.data, x.end = meta, data, end
 	return nil
 }

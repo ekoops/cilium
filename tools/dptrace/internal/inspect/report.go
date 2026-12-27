@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of Cilium
+
+// Package inspect says what the state of a run was at a step and what the step changed. A capture
+// reads the parts of the state at the points of the run a step lies between, and a report compares
+// them.
+package inspect
+
+import "github.com/cilium/cilium/tools/dptrace/internal/trace"
+
+// Version is the version of the JSON schema of Report.
+const Version = 1
+
+// Part names a part of the state.
+type Part string
+
+// The parts of the state.
+const (
+	// Packet is the packet, by header and by field, and the members of its context.
+	Packet Part = "packet"
+	// Registers is the registers of the frame that runs.
+	Registers Part = "ebpf:registers"
+	// Stack is the stack of a frame.
+	Stack Part = "ebpf:stack"
+)
+
+// Parts returns the parts that exist, in the order they are listed.
+func Parts() []Part {
+	return []Part{Packet, Registers, Stack}
+}
+
+// Change says how an item differs between the two ends of a step.
+type Change string
+
+const (
+	Added   Change = "added"
+	Changed Change = "changed"
+	Removed Change = "removed"
+)
+
+// Item is one value of a part. A changed or removed item has its value before the step in Old, and
+// a removed one has no Value.
+type Item struct {
+	Name   string `json:"name"`
+	Value  string `json:"value,omitempty"`
+	Old    string `json:"old,omitempty"`
+	Change Change `json:"change,omitempty"`
+}
+
+// Report says what a step changed in every part, and holds the parts asked for as they are after
+// the step, with their changes marked.
+type Report struct {
+	Version int               `json:"version"`
+	Step    trace.Located     `json:"step"`
+	Error   *trace.Error      `json:"error,omitempty"` // set when the run stopped early
+	Changed map[Part][]string `json:"changed"`         // the names of the items each part changed
+
+	Packet    *PacketPart    `json:"packet,omitempty"`
+	Registers *RegistersPart `json:"ebpf:registers,omitempty"`
+	Stack     *StackPart     `json:"ebpf:stack,omitempty"`
+}
+
+// PacketPart is the bytes of the packet by header, the fields read from the headers and the members
+// of the context that have a value. A member that is zero is left out unless the step changed it.
+type PacketPart struct {
+	Bytes   []Item `json:"bytes"`
+	Fields  []Item `json:"fields"`
+	Members []Item `json:"members"`
+}
+
+// Points are the moments of the run whose state a report of the step needs, counted in the
+// instructions that had run.
+func Points(l trace.Located) []uint64 {
+	s := packetSpan(l)
+	return []uint64{s.Start, s.End, l.Insns.Start, l.Insns.End}
+}
+
+// packetSpan is the stretch the packet part compares. A packet step says what changed since the
+// packet was last described; any other step covers its own instructions.
+func packetSpan(l trace.Located) trace.Span {
+	if l.Packet != nil {
+		return trace.Span{Start: l.Since, End: l.Insns.End}
+	}
+	return l.Insns
+}
+
+// Build compares the state c holds at the points of the step and returns the report. want lists the
+// parts to fill in.
+func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Report, error) {
+	packetBefore, packetAfter, err := c.between(packetSpan(l))
+	if err != nil {
+		return nil, err
+	}
+	before, after, err := c.between(l.Insns)
+	if err != nil {
+		return nil, err
+	}
+
+	_, wantPacket := find(want, Packet)
+	regs, wantRegs := find(want, Registers)
+	stack, wantStack := find(want, Stack)
+	frame, err := stack.frame(len(after.Frames) - 1)
+	if err != nil {
+		return nil, err
+	}
+
+	packetP, changedPacket := packetPart(packetBefore, packetAfter)
+	regsP, changedRegs := registersPart(before, after, regs.Arg)
+	stackP, changedStack := stackPart(before, after, frame)
+	r := &Report{
+		Version: Version,
+		Step:    l,
+		Error:   runErr,
+		Changed: map[Part][]string{
+			Packet:    changedPacket,
+			Registers: changedRegs,
+			Stack:     changedStack,
+		},
+	}
+	if wantPacket {
+		r.Packet = packetP
+	}
+	if wantRegs {
+		r.Registers = regsP
+	}
+	if wantStack {
+		r.Stack = stackP
+	}
+	return r, nil
+}
