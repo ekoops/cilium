@@ -58,5 +58,5 @@ type Config struct {
 	TCHelpers  func(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper
 	XDPHelpers func(md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper
 	Observer   emu.Observer
-	MaxSteps   uint64
+	MaxInsns   uint64
 }

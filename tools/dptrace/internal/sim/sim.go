@@ -98,7 +98,7 @@ func Run(
 			return xdp.Helpers(k, md)
 		},
 		Observer: rec,
-		MaxSteps: opts.MaxInsns,
+		MaxInsns: opts.MaxInsns,
 	}
 	devices, err := testDevices(sc.Kernel)
 	if err != nil {

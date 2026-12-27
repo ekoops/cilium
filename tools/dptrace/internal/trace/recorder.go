@@ -122,7 +122,7 @@ func (r *Recorder) Error(err error) *Error {
 	return r.describe(err)
 }
 
-func (r *Recorder) Step(p *emu.Program, index int) {
+func (r *Recorder) Insn(p *emu.Program, index int) {
 	if r.failure != nil {
 		return
 	}

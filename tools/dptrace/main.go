@@ -26,7 +26,6 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/server"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 	"github.com/cilium/cilium/tools/dptrace/internal/suite"
-	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
 func main() {
@@ -67,19 +66,26 @@ func graphCmd(bpfDir *string) *cobra.Command {
 }
 
 func checkCmd(bpfDir *string) *cobra.Command {
-	return &cobra.Command{
+	var format string
+
+	c := &cobra.Command{
 		Use:   "check <scenario.yaml>",
 		Short: "List the helpers the programs call and the kernel state they read",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkFormat(format); err != nil {
+				return err
+			}
 			sc, g, err := loadGraph(*bpfDir, args[0])
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), render.Check(check.Run(sc.Kernel, g)))
-			return err
+			report := check.Run(sc.Kernel, g)
+			return printResult(cmd.OutOrStdout(), format, report, render.Check)
 		},
 	}
+	addFormatFlag(c, &format)
+	return c
 }
 
 func runCmd(bpfDir *string) *cobra.Command {
@@ -90,8 +96,8 @@ func runCmd(bpfDir *string) *cobra.Command {
 		Short: "Run the packet of a scenario through the programs and show the path it takes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if format != "text" && format != "json" {
-				return fmt.Errorf("--format: want text or json, not %q", format)
+			if err := checkFormat(format); err != nil {
+				return err
 			}
 			sc, err := loadScenario(args[0])
 			if err != nil {
@@ -107,7 +113,7 @@ func runCmd(bpfDir *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := printTrace(cmd.OutOrStdout(), tr, format); err != nil {
+			if err := printResult(cmd.OutOrStdout(), format, tr, render.Trace); err != nil {
 				return err
 			}
 			if tr.Error != nil {
@@ -117,7 +123,7 @@ func runCmd(bpfDir *string) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&format, "format", "text", "output format: text or json")
+	addFormatFlag(c, &format)
 	return c
 }
 
@@ -152,16 +158,28 @@ checkout holds both. Only requests addressed to the listening address or to loca
 	return c
 }
 
-func printTrace(w io.Writer, tr *trace.Trace, format string) error {
+func addFormatFlag(c *cobra.Command, format *string) {
+	c.Flags().StringVar(format, "format", "text", "output format: text or json")
+}
+
+func checkFormat(format string) error {
+	if format != "text" && format != "json" {
+		return fmt.Errorf("--format: want text or json, not %q", format)
+	}
+	return nil
+}
+
+// printResult writes v as indented JSON, or as the text that render makes of it.
+func printResult[T any](w io.Writer, format string, v T, text func(T) string) error {
 	if format == "json" {
-		out, err := json.MarshalIndent(tr, "", "  ")
+		out, err := json.MarshalIndent(v, "", "  ")
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(w, "%s\n", out)
 		return err
 	}
-	_, err := fmt.Fprint(w, render.Trace(tr))
+	_, err := fmt.Fprint(w, text(v))
 	return err
 }
 

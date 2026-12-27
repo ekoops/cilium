@@ -2,7 +2,8 @@
 // Copyright Authors of Cilium
 
 // Package server serves the web page and answers its requests: it checks and runs scenarios and
-// gives the source files that a trace points to.
+// gives the source files that a trace points to. Its answers are JSON, the errors too, except the
+// page and the source files.
 package server
 
 import (
@@ -17,7 +18,6 @@ import (
 	"time"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/check"
-	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 )
@@ -27,6 +27,7 @@ const (
 	maxInsns = 100_000 // instructions of a run, which is a few MB of trace
 
 	plainText = "text/plain; charset=utf-8"
+	jsonType  = "application/json"
 )
 
 //go:embed web
@@ -57,13 +58,30 @@ func (s *Server) Serve(ln net.Listener) error {
 
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/check", s.serveCheck)
-	mux.HandleFunc("POST /api/run", s.serveRun)
-	mux.HandleFunc("GET /api/source", s.serveSource)
-	mux.HandleFunc("GET /{$}", servePage("index.html"))
-	mux.HandleFunc("GET /app.js", servePage("app.js"))
-	mux.HandleFunc("GET /style.css", servePage("style.css"))
+	route(mux, http.MethodPost, "/api/check", s.serveCheck)
+	route(mux, http.MethodPost, "/api/run", s.serveRun)
+	route(mux, http.MethodGet, "/api/source", s.serveSource)
+	route(mux, http.MethodGet, "/{$}", servePage("index.html"))
+	route(mux, http.MethodGet, "/app.js", servePage("app.js"))
+	route(mux, http.MethodGet, "/style.css", servePage("style.css"))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fail(w, http.StatusNotFound, "not found")
+	})
 	return guard(mux)
+}
+
+// route serves path with h for method, and answers a request of any other method with a 405.
+func route(mux *http.ServeMux, method, path string, h http.HandlerFunc) {
+	allow := method
+	if method == http.MethodGet {
+		allow += ", " + http.MethodHead
+	}
+
+	mux.HandleFunc(method+" "+path, h)
+	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", allow)
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
+	})
 }
 
 func servePage(name string) http.HandlerFunc {
@@ -79,11 +97,11 @@ func guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
 		if !ownHost(r) {
-			http.Error(w, "unexpected Host: "+r.Host, http.StatusForbidden)
+			fail(w, http.StatusForbidden, "unexpected Host: "+r.Host)
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
-			http.Error(w, "unexpected Origin: "+origin, http.StatusForbidden)
+			fail(w, http.StatusForbidden, "unexpected Origin: "+origin)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -114,7 +132,7 @@ func (s *Server) serveCheck(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	reply(w, plainText, []byte(render.Check(check.Run(sc.Kernel, g))))
+	replyJSON(w, check.Run(sc.Kernel, g))
 }
 
 // serveRun answers with the trace, which holds the error when the run stopped early.
@@ -128,21 +146,16 @@ func (s *Server) serveRun(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	out, err := json.Marshal(tr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	reply(w, "application/json", out)
+	replyJSON(w, tr)
 }
 
 func (s *Server) serveSource(w http.ResponseWriter, r *http.Request) {
 	data, err := fs.ReadFile(s.sources, r.URL.Query().Get("file"))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		http.Error(w, "no such file", http.StatusNotFound)
+		fail(w, http.StatusNotFound, "no such file")
 	case err != nil:
-		http.Error(w, "cannot read the file", http.StatusBadRequest)
+		fail(w, http.StatusBadRequest, "cannot read the file")
 	default:
 		reply(w, plainText, data)
 	}
@@ -153,7 +166,7 @@ func (s *Server) serveSource(w http.ResponseWriter, r *http.Request) {
 func readScenario(w http.ResponseWriter, r *http.Request) (*scenario.Scenario, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
-		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+		fail(w, http.StatusRequestEntityTooLarge, err.Error())
 		return nil, false
 	}
 	if err != nil {
@@ -170,7 +183,27 @@ func readScenario(w http.ResponseWriter, r *http.Request) (*scenario.Scenario, b
 }
 
 func badRequest(w http.ResponseWriter, err error) {
-	http.Error(w, err.Error(), http.StatusBadRequest)
+	fail(w, http.StatusBadRequest, err.Error())
+}
+
+// fail answers with the status and the reason, as {"error": reason}.
+func fail(w http.ResponseWriter, status int, reason string) {
+	body, _ := json.Marshal(struct {
+		Error string `json:"error"`
+	}{reason})
+	w.Header().Set("Content-Type", jsonType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	w.Write(body)
+}
+
+func replyJSON(w http.ResponseWriter, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	reply(w, jsonType, body)
 }
 
 func reply(w http.ResponseWriter, contentType string, body []byte) {

@@ -43,8 +43,8 @@ const (
 	tcContextSize = 256
 
 	// A test may call bpf_loop millions of times: the port allocation test of bpf_nat_tests takes
-	// about 70 million steps, and the emulator's default stops a run at 10 million.
-	maxSteps = 1 << 30
+	// about 70 million instructions, and the emulator's default stops a run at 10 million.
+	maxInsns = 1 << 30
 )
 
 var testSection = regexp.MustCompile(`[^/]+/test/([^/]+)/((?:check)|(?:setup)|(?:pktgen))`)
@@ -262,7 +262,7 @@ func (r *runner) run(ctx context.Context, name string, data, tcCtx []byte) (test
 		TCHelpers:  r.tcHelpers,
 		XDPHelpers: r.xdpHelpers,
 		Observer:   r.watch,
-		MaxSteps:   maxSteps,
+		MaxInsns:   maxInsns,
 	}
 	switch r.types[name] {
 	case ebpf.SchedCLS, ebpf.SchedACT:

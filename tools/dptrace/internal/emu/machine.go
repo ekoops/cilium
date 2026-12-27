@@ -17,17 +17,17 @@ const (
 	handleStride = 16
 	funcBase     = 0xffff_0001_0000_0000
 	funcStride   = 16
-	cancelMask   = 1<<12 - 1 // the context is checked every 4096 steps
+	cancelMask   = 1<<12 - 1 // the context is checked every 4096 instructions
 
-	DefaultMaxSteps     = 10_000_000
+	DefaultMaxInsns     = 10_000_000
 	DefaultMaxTailCalls = 33
 )
 
-// Config sets up a Machine. A zero MaxSteps or MaxTailCalls means the default.
+// Config sets up a Machine. A zero MaxInsns or MaxTailCalls means the default.
 type Config struct {
 	Helpers      map[asm.BuiltinFunc]Helper
 	Observer     Observer
-	MaxSteps     uint64
+	MaxInsns     uint64
 	MaxTailCalls int
 }
 
@@ -35,7 +35,7 @@ type Config struct {
 // set.
 type Result struct {
 	R0        uint64
-	Steps     uint64
+	Insns     uint64
 	TailCalls int
 }
 
@@ -57,14 +57,14 @@ type Machine struct {
 	mem          *Memory
 	helpers      map[asm.BuiltinFunc]Helper
 	obs          Observer
-	maxSteps     uint64
+	maxInsns     uint64
 	maxTailCalls int
 
 	stacks    [maxCallDepth]*Region
 	frames    [maxCallDepth]frame
 	depth     int
 	base      int // the depth whose exit ends the run of the loop: 0, or that of a callback
-	steps     uint64
+	insns     uint64
 	tailCalls int
 	ctxErr    func() error
 
@@ -81,14 +81,14 @@ func New(mem *Memory, cfg Config) *Machine {
 		mem:          mem,
 		helpers:      cfg.Helpers,
 		obs:          cfg.Observer,
-		maxSteps:     cfg.MaxSteps,
+		maxInsns:     cfg.MaxInsns,
 		maxTailCalls: cfg.MaxTailCalls,
 		handles:      map[Map]uint64{},
 		values:       map[Map]uint64{},
 		funcPtrs:     map[funcRef]uint64{},
 	}
-	if m.maxSteps == 0 {
-		m.maxSteps = DefaultMaxSteps
+	if m.maxInsns == 0 {
+		m.maxInsns = DefaultMaxInsns
 	}
 	if m.maxTailCalls == 0 {
 		m.maxTailCalls = DefaultMaxTailCalls
@@ -124,16 +124,16 @@ func (m *Machine) Map(ptr uint64) (Map, error) {
 
 // Run runs p with R1 set to r1 until it exits or a fault stops it. A fault comes back as a *Fault.
 func (m *Machine) Run(ctx context.Context, p *Program, r1 uint64) (Result, error) {
-	m.steps, m.tailCalls = 0, 0
+	m.insns, m.tailCalls = 0, 0
 	m.ctxErr, m.base = ctx.Err, 0
 	m.enter(0, p, 0)
 	m.frames[0].regs[1] = r1
 
 	r0, err := m.loop()
 	if err != nil {
-		return Result{Steps: m.steps, TailCalls: m.tailCalls}, err
+		return Result{Insns: m.insns, TailCalls: m.tailCalls}, err
 	}
-	return Result{R0: r0, Steps: m.steps, TailCalls: m.tailCalls}, nil
+	return Result{R0: r0, Insns: m.insns, TailCalls: m.tailCalls}, nil
 }
 
 // loop runs instructions until the frame at depth base exits, and returns its R0.
@@ -141,20 +141,21 @@ func (m *Machine) loop() (uint64, error) {
 	for {
 		f := &m.frames[m.depth]
 		index := f.pc
-		if m.steps >= m.maxSteps {
-			return 0, &Fault{Program: f.prog, Index: index, Err: ErrStepLimit}
+		if m.insns >= m.maxInsns {
+			err := fmt.Errorf("%w (%d)", ErrInsnLimit, m.maxInsns)
+			return 0, &Fault{Program: f.prog, Index: index, Err: err}
 		}
-		if m.steps&cancelMask == 0 {
+		if m.insns&cancelMask == 0 {
 			if err := m.ctxErr(); err != nil {
 				return 0, &Fault{Program: f.prog, Index: index, Err: err}
 			}
 		}
 		if m.obs != nil {
-			m.obs.Step(f.prog, index)
+			m.obs.Insn(f.prog, index)
 		}
 
 		f.pc++
-		m.steps++
+		m.insns++
 		done, err := m.exec(f, &f.prog.code[index])
 		if err != nil {
 			return 0, &Fault{Program: f.prog, Index: index, Err: err}

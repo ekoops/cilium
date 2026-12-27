@@ -86,7 +86,6 @@ textarea {
 }
 #requirements.stale { opacity: 0.5; }
 #check {
-  margin: 0;
   padding: 0.4rem 0.6rem;
   overflow: auto;
   border: 1px solid var(--border);
@@ -94,8 +93,18 @@ textarea {
   background: var(--panel);
   font: 12px/1.5 var(--mono);
 }
-#check .flag { color: var(--warning); font-weight: 600; }
+#check p { margin: 0 0 0.25rem; }
+#check details { margin-top: 0.25rem; }
+#check details details { margin-left: 1rem; }
+#check .instance > summary { color: var(--fg); font-weight: 600; }
 #requirements.error #check { color: var(--error); background: #ffebe9; white-space: pre-wrap; }
+
+.grid th { padding: 0 0.5rem; text-align: left; font-weight: normal; color: var(--muted); }
+.grid th, .grid td:not(:last-child) { white-space: nowrap; }
+.grid .count { text-align: right; }
+.flag { color: var(--warning); font-weight: 600; }
+.chip { margin-right: 0.25rem; white-space: nowrap; }
+.chip b { font-weight: normal; color: var(--muted); }
 
 #verdict {
   padding: 0.4rem 0.6rem;

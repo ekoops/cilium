@@ -23,7 +23,7 @@ func (p *Program) Name() string {
 	return p.name
 }
 
-// Instructions are the ones the indexes in Observer.Step and Fault refer to. Do not modify them.
+// Instructions are the ones the indexes in Observer.Insn and Fault refer to. Do not modify them.
 func (p *Program) Instructions() asm.Instructions {
 	return p.insns
 }

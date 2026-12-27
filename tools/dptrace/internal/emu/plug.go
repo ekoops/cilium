@@ -46,10 +46,10 @@ type ContextLayout interface {
 	Store(off uint64, size int, val uint64) error
 }
 
-// Observer is told about a run as it happens. Step comes before each instruction. Event gets a
+// Observer is told about a run as it happens. Insn comes before each instruction. Event gets a
 // HelperCall or a TailCall from the machine, and whatever else a helper reports with Notify.
 type Observer interface {
-	Step(p *Program, index int)
+	Insn(p *Program, index int)
 	Event(e any)
 }
 

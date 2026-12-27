@@ -83,7 +83,7 @@ func RunTC(ctx context.Context, cfg Config, prog *emu.Program, in Input) (Output
 	m := emu.New(mem, emu.Config{
 		Helpers:  cfg.TCHelpers(skb),
 		Observer: cfg.Observer,
-		MaxSteps: cfg.MaxSteps,
+		MaxInsns: cfg.MaxInsns,
 	})
 	res, err := m.Run(ctx, prog, skb.Addr())
 	if err != nil {

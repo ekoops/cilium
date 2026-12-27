@@ -8,24 +8,20 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/cilium/ebpf"
-
 	"github.com/cilium/cilium/tools/dptrace/internal/check"
-	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
-	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 )
 
 func Check(r *check.Report) string {
 	var b strings.Builder
-	writeKernel(&b, r)
+	writeKernel(&b, r.Kernel)
 
 	for _, in := range r.Instances {
-		writeInstance(&b, in, r.Version)
+		writeInstance(&b, in, r.Kernel.Version)
 	}
 	return b.String()
 }
 
-func writeInstance(b *strings.Builder, in check.Instance, version state.Version) {
+func writeInstance(b *strings.Builder, in check.Instance, version string) {
 	fmt.Fprintf(b, "\n%s (%s)\n", in.Name, in.Object)
 
 	reads := func(n int) string { return count(n, "helper reads", "helpers read") }
@@ -34,30 +30,30 @@ func writeInstance(b *strings.Builder, in check.Instance, version state.Version)
 
 	unavailable := count(len(in.Unavailable), "helper may", "helpers may")
 	title := fmt.Sprintf("%s be unavailable on %s:", unavailable, version)
-	writeUses(b, title, in.Unavailable, availability)
+	writeUses(b, title, in.Unavailable, check.Use.Availability)
 
 	writeNotChecked(b, in.NotChecked, version)
 }
 
-func writeKernel(b *strings.Builder, r *check.Report) {
-	fmt.Fprintf(b, "kernel %s", r.Version)
-	if r.Default {
+func writeKernel(b *strings.Builder, k check.Kernel) {
+	fmt.Fprintf(b, "kernel %s", k.Version)
+	if k.Default {
 		b.WriteString(" (default: the latest the tool knows)")
 	}
 	b.WriteString("\n")
 
-	if len(r.State) == 0 {
+	if len(k.Needs) == 0 {
 		b.WriteString("  no instance reads kernel state\n")
 		return
 	}
 	b.WriteString("  state the instances read:\n")
 	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
-	for _, n := range r.State {
-		status := "missing"
-		if n.Given {
-			status = "given"
+	for _, n := range k.Needs {
+		status := n.State
+		if n.State == check.Missing {
+			status += " (" + n.RequiredBy() + ")"
 		}
-		fmt.Fprintf(tw, "    %s\t%s\n", n.Area, status)
+		fmt.Fprintf(tw, "    %s\t%s\n", n.Item, status)
 	}
 	tw.Flush()
 }
@@ -72,7 +68,7 @@ func writeUses(b *strings.Builder, title string, uses []check.Use, detail func(c
 
 	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
 	for _, u := range uses {
-		fmt.Fprintf(tw, "    %s\t", helpers.Name(u.Helper))
+		fmt.Fprintf(tw, "    %s\t", u.Helper)
 		if detail != nil {
 			fmt.Fprintf(tw, "%s\t", detail(u))
 		}
@@ -82,14 +78,14 @@ func writeUses(b *strings.Builder, title string, uses []check.Use, detail func(c
 }
 
 // writeNotChecked names the helpers the table has no data for, per program type.
-func writeNotChecked(b *strings.Builder, uses []check.Use, version state.Version) {
-	var types []ebpf.ProgramType
-	names := make(map[ebpf.ProgramType][]string)
+func writeNotChecked(b *strings.Builder, uses []check.Use, version string) {
+	var types []string
+	names := make(map[string][]string)
 	for _, u := range uses {
 		if _, ok := names[u.Type]; !ok {
 			types = append(types, u.Type)
 		}
-		names[u.Type] = append(names[u.Type], helpers.Name(u.Helper))
+		names[u.Type] = append(names[u.Type], u.Helper)
 	}
 
 	for _, t := range types {
@@ -106,16 +102,9 @@ func areas(u check.Use) string {
 	return strings.Join(names, ", ")
 }
 
-func availability(u check.Use) string {
-	if u.Since.IsZero() {
-		return fmt.Sprintf("not allowed in %s programs", u.Type)
-	}
-	return "since " + u.Since.String()
-}
-
 func where(u check.Use) string {
 	site := u.First.Program
-	if !u.First.At.IsZero() {
+	if u.First.At != nil {
 		site += " at " + u.First.At.String()
 	}
 	if u.Calls == 1 {

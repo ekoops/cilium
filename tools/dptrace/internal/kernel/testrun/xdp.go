@@ -64,7 +64,7 @@ func RunXDP(ctx context.Context, cfg Config, prog *emu.Program, in XDPInput) (Ou
 	m := emu.New(mem, emu.Config{
 		Helpers:  cfg.XDPHelpers(md),
 		Observer: cfg.Observer,
-		MaxSteps: cfg.MaxSteps,
+		MaxInsns: cfg.MaxInsns,
 	})
 	res, err := m.Run(ctx, prog, md.Addr())
 	if err != nil {

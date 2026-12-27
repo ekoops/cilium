@@ -60,40 +60,118 @@ function saveScenario() {
   link.click();
 }
 
+// request returns the body of the answer. When the answer is an error it throws the reason the
+// server gives.
+async function request(url, options) {
+  const resp = await fetch(url, options);
+  const body = await resp.text();
+  if (!resp.ok) throw new Error(reason(body) ?? `${resp.status} ${resp.statusText}`.trim());
+  return body;
+}
+
+function reason(body) {
+  try {
+    return JSON.parse(body).error;
+  } catch {
+    return undefined;
+  }
+}
+
 async function checkScenario() {
   checkRequest?.abort();
   const text = $("scenario").value;
   if (!text.trim()) {
-    showRequirements("", false);
+    showRequirements();
     return;
   }
-  const request = new AbortController();
-  checkRequest = request;
+  const abort = new AbortController();
+  checkRequest = abort;
   try {
-    const resp = await fetch("/api/check", {method: "POST", body: text, signal: request.signal});
-    showRequirements(await resp.text(), !resp.ok);
+    const body = await request("/api/check", {method: "POST", body: text, signal: abort.signal});
+    showRequirements(JSON.parse(body));
   } catch (err) {
-    if (err.name !== "AbortError") showRequirements(String(err), true);
+    if (err.name !== "AbortError") showRequirements(undefined, err.message);
   }
 }
 
-function showRequirements(text, failed) {
+function showRequirements(report, failure = "") {
   const panel = $("requirements");
   panel.classList.remove("stale");
-  panel.classList.toggle("error", failed);
-  panel.hidden = text === "";
-  $("check").replaceChildren(...(failed ? [el("span", "", text.trim())] : flagLines(text)));
+  panel.classList.toggle("error", failure !== "");
+  panel.hidden = !report && !failure;
+  const content = failure ? [el("p", "", failure)] : report ? requirements(report) : [];
+  $("check").replaceChildren(...content);
 }
 
-// flagLines marks the lines of check that name missing state or helpers a version may lack.
-function flagLines(text) {
-  let heading = "";
-  return text.split(/^/m).map((line) => {
-    if (/^ {2}\S/.test(line)) heading = line;
-    const lacking = line.trimEnd().endsWith(" missing") ||
-      (line.startsWith("    ") && heading.includes(" be unavailable on "));
-    return el("span", lacking ? "flag" : "", line);
+function requirements({kernel, instances = []}) {
+  const head = el("p", "", `kernel ${kernel.version}`);
+  if (kernel.default) head.append(el("span", "muted", " (default: the latest the tool knows)"));
+  const needs = kernel.needs ?? [];
+  const state = needs.length
+    ? table(["state read", "status", "required by"], needs.map(needRow))
+    : el("p", "muted", "no instance reads kernel state");
+  return [head, state, ...instances.map((inst) => instanceSection(inst, kernel.version))];
+}
+
+function needRow(n) {
+  const chips = n.requirings.map((r) => chip(r.helper, r.count));
+  const others = n.totalRequirings - n.requirings.reduce((sum, r) => sum + r.count, 0);
+  if (others > 0) chips.push(chip("others", others, "muted"));
+  const by = el("td");
+  by.append(...chips.flatMap((c) => [c, " "]));
+  return [el("td", "", n.item), el("td", n.state === "missing" ? "flag" : "", n.state), by];
+}
+
+function chip(name, calls, className = "") {
+  const c = el("span", `chip ${className}`.trim(), `${name} `);
+  c.append(el("b", "", String(calls)));
+  return c;
+}
+
+const availability = (u) => (u.since ? `since ${u.since}` : "not allowed");
+
+function instanceSection(inst, version) {
+  const lists = [
+    ["Reads kernel state", inst.readsState, true, [["state read", (u) => u.areas.join(", ")]]],
+    ["Reads no kernel state", inst.readsNone, false, []],
+    [`May be unavailable on ${version}`, inst.unavailable, true,
+      [["program type", (u) => u.type], ["availability", availability, "flag"]]],
+    [`No data to check on ${version}`, inst.notChecked, true, [["program type", (u) => u.type]]],
+  ];
+  const section = el("details", "instance");
+  section.open = true;
+  section.append(el("summary", "", `${inst.name} (${inst.object})`));
+  for (const [title, uses = [], open, extra] of lists) {
+    if (uses.length === 0) continue;
+    const list = el("details");
+    list.open = open;
+    list.append(el("summary", "", `${title} (${uses.length})`), usesTable(uses, extra));
+    section.append(list);
+  }
+  return section;
+}
+
+function usesTable(uses, extra) {
+  const headers = ["helper", ...extra.map(([header]) => header), ["calls", "count"], "first call"];
+  const rows = uses.map((u) => [
+    el("td", "", u.helper),
+    ...extra.map(([, cell, className]) => el("td", className, cell(u))),
+    el("td", "count", String(u.calls)),
+    el("td", "", u.first.program + (u.first.at ? ` at ${loc(u.first.at)}` : "")),
+  ]);
+  return table(headers, rows);
+}
+
+function table(headers, rows) {
+  const t = el("table", "grid");
+  const head = headers.map((h) => {
+    const [text, className = ""] = [h].flat();
+    return el("th", className, text);
   });
+  t.createTHead().insertRow().append(...head);
+  const body = t.createTBody();
+  for (const cells of rows) body.insertRow().append(...cells);
+  return t;
 }
 
 async function run() {
@@ -102,15 +180,9 @@ async function run() {
   button.disabled = true;
   $("result").classList.add("stale");
   try {
-    const resp = await fetch("/api/run", {method: "POST", body: $("scenario").value});
-    const body = await resp.text();
-    if (resp.ok) {
-      show(JSON.parse(body, exact));
-    } else {
-      fail(body);
-    }
+    show(JSON.parse(await request("/api/run", {method: "POST", body: $("scenario").value}), exact));
   } catch (err) {
-    fail(String(err));
+    fail(err.message);
   } finally {
     button.disabled = false;
   }
@@ -301,11 +373,8 @@ async function showSource(at) {
 
 function loadSource(file) {
   if (!sources.has(file)) {
-    const lines = fetch("/api/source?file=" + encodeURIComponent(file)).then(async (resp) => {
-      const body = await resp.text();
-      if (!resp.ok) throw new Error(body.trim());
-      return body.replace(/\n$/, "").split("\n");
-    });
+    const lines = request("/api/source?file=" + encodeURIComponent(file)).then((body) =>
+      body.replace(/\n$/, "").split("\n"));
     sources.set(file, lines);
   }
   return sources.get(file);

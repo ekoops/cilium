@@ -14,7 +14,7 @@ var (
 	ErrBadAccess     = errors.New("bad memory access")
 	ErrUnsupported   = errors.New("unsupported instruction")
 	ErrNoHelper      = errors.New("helper not implemented")
-	ErrStepLimit     = errors.New("step limit reached")
+	ErrInsnLimit     = errors.New("instruction limit reached")
 	ErrCallDepth     = errors.New("call depth limit reached")
 	ErrTailCallLimit = errors.New("tail call limit reached")
 	ErrEmptySlot     = errors.New("no program in the slot")
