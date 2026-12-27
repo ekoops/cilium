@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-"use strict";
-
-const $ = (id) => document.getElementById(id);
+import {$, el, exact, request} from "./dom.js";
+import {createDock} from "./dock.js";
 
 const checkDelayMs = 400;
 
 let trace;
 let selectedProgram;
+let selectedStep;
 let executedLines;
 let listedFile;
 let wantedLine;
@@ -17,17 +17,7 @@ let savedURL;
 let checkTimer;
 let checkRequest;
 const sources = new Map();
-
-function el(tag, className = "", text = "") {
-  const e = document.createElement(tag);
-  e.className = className;
-  e.textContent = text;
-  return e;
-}
-
-// A number that does not fit a double (a 64-bit value of a map) is kept as its digits.
-const exact = (_, v, ctx) =>
-  typeof v === "number" && !Number.isSafeInteger(v) && ctx ? BigInt(ctx.source) : v;
+const dock = createDock({describe: (step) => describe(step).join("\n")});
 
 function markCurrent(list, item) {
   list.querySelector('[aria-current="true"]')?.removeAttribute("aria-current");
@@ -58,23 +48,6 @@ function saveScenario() {
   link.href = savedURL;
   link.download = fileName;
   link.click();
-}
-
-// request returns the body of the answer. When the answer is an error it throws the reason the
-// server gives.
-async function request(url, options) {
-  const resp = await fetch(url, options);
-  const body = await resp.text();
-  if (!resp.ok) throw new Error(reason(body) ?? `${resp.status} ${resp.statusText}`.trim());
-  return body;
-}
-
-function reason(body) {
-  try {
-    return JSON.parse(body).error;
-  } catch {
-    return undefined;
-  }
 }
 
 async function checkScenario() {
@@ -179,8 +152,9 @@ async function run() {
   if (button.disabled) return;
   button.disabled = true;
   $("result").classList.add("stale");
+  const text = $("scenario").value;
   try {
-    show(JSON.parse(await request("/api/run", {method: "POST", body: $("scenario").value}), exact));
+    show(JSON.parse(await request("/api/run", {method: "POST", body: text}), exact), text);
   } catch (err) {
     fail(err.message);
   } finally {
@@ -194,6 +168,7 @@ function reset() {
   listedFile = undefined;
   wantedLine = undefined;
   sources.clear();
+  dock.clear();
   $("result").classList.remove("stale");
   $("arrival").textContent = "";
   setList($("warnings"));
@@ -207,9 +182,11 @@ function fail(message) {
   setVerdict(message.trim(), "error");
 }
 
-function show(t) {
+// show draws the trace t of the run of the scenario text.
+function show(t, text) {
   reset();
   trace = t;
+  dock.start(text);
   for (const seg of t.segments) {
     seg.steps ??= [];
     for (const s of seg.steps) if (s.line) executedLines.add(loc(s.line));
@@ -288,12 +265,33 @@ function select(program, step = 0) {
   pick(step);
 }
 
+// move selects the step delta places on. Past the end of a program it goes on in the next one that
+// has steps, and before its start in the previous one.
+function move(delta) {
+  const segments = trace.segments;
+  const step = selectedStep + delta;
+  if (step >= 0 && step < segments[selectedProgram].steps.length) {
+    pick(step);
+    return;
+  }
+  for (let p = selectedProgram + delta; p >= 0 && p < segments.length; p += delta) {
+    const n = segments[p].steps.length;
+    if (n) {
+      select(p, delta > 0 ? 0 : n - 1);
+      return;
+    }
+  }
+}
+
 // A step that is not a line is shown at the line step before it.
 function pick(step) {
   const tr = $("rows").children[step];
   if (!tr) return;
+  selectedStep = step;
   markCurrent($("rows"), tr);
-  const steps = trace.segments[selectedProgram].steps;
+  const seg = trace.segments[selectedProgram];
+  const steps = seg.steps;
+  dock.select({...steps[step], instance: seg.instance, program: seg.program});
   const at = steps.slice(0, step + 1).findLast((s) => s.line)?.line;
   if (at) showSource(at);
   tr.scrollIntoView({block: "nearest"});
@@ -406,5 +404,18 @@ $("scenario").addEventListener("keydown", (e) => {
 $("rows").addEventListener("click", (e) => {
   const tr = e.target.closest("tr");
   if (tr) pick(tr.rowIndex);
+});
+// The keys of the editor, and of a field or a choice that the keyboard focused, are their own.
+const ownKey = (t) =>
+  t.closest("textarea") || t.matches("input:focus-visible, select:focus-visible");
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || ownKey(e.target)) return;
+  const delta = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key];
+  if (delta && trace) {
+    move(delta);
+    e.preventDefault();
+  } else if (/^[1-9]$/.test(e.key)) {
+    dock.tab(Number(e.key) - 1);
+  }
 });
 checkScenario();

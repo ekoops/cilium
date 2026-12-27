@@ -65,9 +65,7 @@ func (s *Server) handler() http.Handler {
 	route(mux, http.MethodPost, "/api/run", s.serveRun)
 	route(mux, http.MethodPost, "/api/state", s.serveState)
 	route(mux, http.MethodGet, "/api/source", s.serveSource)
-	route(mux, http.MethodGet, "/{$}", servePage("index.html"))
-	route(mux, http.MethodGet, "/app.js", servePage("app.js"))
-	route(mux, http.MethodGet, "/style.css", servePage("style.css"))
+	servePages(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "not found")
 	})
@@ -86,6 +84,25 @@ func route(mux *http.ServeMux, method, path string, h http.HandlerFunc) {
 		w.Header().Set("Allow", allow)
 		fail(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
+}
+
+// servePages serves each file of web/ at its own name, and index.html at /.
+func servePages(mux *http.ServeMux) {
+	err := fs.WalkDir(webFiles, "web", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name := strings.TrimPrefix(path, "web/")
+		pattern := "/" + name
+		if name == "index.html" {
+			pattern = "/{$}"
+		}
+		route(mux, http.MethodGet, pattern, servePage(name))
+		return nil
+	})
+	if err != nil {
+		panic(err) // the files are embedded: they cannot fail to list
+	}
 }
 
 func servePage(name string) http.HandlerFunc {
