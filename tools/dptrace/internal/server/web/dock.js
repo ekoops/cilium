@@ -4,9 +4,11 @@
 import {$, el} from "./dom.js";
 import {stateClient} from "./state.js";
 import {globalsTab} from "./tabs/globals.js";
+import {kernelTab} from "./tabs/kernel.js";
 import {mapsTab} from "./tabs/maps.js";
 import {packetTab} from "./tabs/packet.js";
 import {registersTab} from "./tabs/registers.js";
+import {runTab} from "./tabs/run.js";
 import {stackTab} from "./tabs/stack.js";
 
 const delayMs = 80; // of quiet before a request, so that a held key sends one
@@ -22,6 +24,8 @@ export function createDock({describe}) {
     stackTab(() => load()),
     mapsTab(redraw),
     globalsTab(redraw),
+    kernelTab(),
+    runTab(),
   ];
   const scrolls = [];
   let current;
