@@ -94,7 +94,7 @@ func Run(
 		if verdict.Code == redirectVerdict(l.typ) {
 			tr.Verdict.Redirect = rec.Redirect()
 			if r := tr.Verdict.Redirect; r != nil {
-				r.Device = deviceName(sc.Kernel, r.Ifindex)
+				r.Device = sc.Kernel.DeviceName(r.Ifindex)
 			}
 		}
 	}
@@ -116,6 +116,7 @@ type loaded struct {
 	typ     ebpf.ProgramType
 	data    []byte
 	devices []testrun.Device
+	kernel  *helpers.Kernel
 }
 
 // load prepares a run. Each call loads the instances anew, so that two runs share no state.
@@ -143,7 +144,15 @@ func load(prep Preparer, sc *scenario.Scenario) (*loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &loaded{sc: sc, world: w, prog: prog, typ: typ, data: data, devices: devices}, nil
+	return &loaded{
+		sc:      sc,
+		world:   w,
+		prog:    prog,
+		typ:     typ,
+		data:    data,
+		devices: devices,
+		kernel:  helpers.New(sc.Kernel),
+	}, nil
 }
 
 // run runs the start program with obs watching it. watch gets the context the program runs with, as
@@ -154,15 +163,14 @@ func (l *loaded) run(
 	watch func(inspect.Context),
 	opts Options,
 ) (*trace.Verdict, error) {
-	k := helpers.New(l.sc.Kernel)
 	cfg := testrun.Config{
 		TCHelpers: func(skb *progtype.SKBuff) map[asm.BuiltinFunc]emu.Helper {
 			watch(skb)
-			return tc.Helpers(k, skb)
+			return tc.Helpers(l.kernel, skb)
 		},
 		XDPHelpers: func(md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {
 			watch(md)
-			return xdp.Helpers(k, md)
+			return xdp.Helpers(l.kernel, md)
 		},
 		Observer: obs,
 		MaxInsns: opts.MaxInsns,
@@ -261,22 +269,6 @@ func redirectVerdict(typ ebpf.ProgramType) int32 {
 		return progtype.XDPRedirect
 	}
 	return progtype.TCActRedirect
-}
-
-// deviceName gives the name the scenario gives the ifindex, lo for the loopback device that every
-// namespace has, or "" for an ifindex the scenario does not list.
-func deviceName(k *state.Kernel, ifindex uint32) string {
-	if k != nil {
-		for _, d := range k.Devices {
-			if uint32(d.Ifindex) == ifindex {
-				return d.Name
-			}
-		}
-	}
-	if ifindex == testrun.Loopback {
-		return "lo"
-	}
-	return ""
 }
 
 func verdictOf(out testrun.Output, err error, name func(uint64) string) (*trace.Verdict, error) {

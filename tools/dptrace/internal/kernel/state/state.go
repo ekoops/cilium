@@ -27,6 +27,17 @@ const (
 	AreaSockets    Area = "sockets"
 )
 
+// Areas lists the areas of the kernel state.
+func Areas() []Area {
+	return []Area{
+		AreaCgroup, AreaClock, AreaCPU, AreaDevices, AreaForwarding, AreaNeighbors, AreaNetns,
+		AreaRandom, AreaRoutes, AreaSockets,
+	}
+}
+
+// Loopback is the ifindex of lo, the device every network namespace has.
+const Loopback = 1
+
 // Kernel is the kernel state a scenario gives. An absent field is "not specified". An empty slice
 // is "specified, nothing there".
 type Kernel struct {
@@ -153,6 +164,22 @@ func (k *Kernel) Describe(area Area) string {
 		return fmt.Sprintf("%d routes", len(k.Routes))
 	case AreaSockets:
 		return fmt.Sprintf("%d sockets", len(k.Sockets))
+	}
+	return ""
+}
+
+// DeviceName gives the name of the device with the ifindex: the name the scenario gives it, lo for
+// the loopback device that every namespace has, or "" for an ifindex the scenario does not list.
+func (k *Kernel) DeviceName(ifindex uint32) string {
+	if k != nil {
+		for _, d := range k.Devices {
+			if uint32(d.Ifindex) == ifindex {
+				return d.Name
+			}
+		}
+	}
+	if ifindex == Loopback {
+		return "lo"
 	}
 	return ""
 }

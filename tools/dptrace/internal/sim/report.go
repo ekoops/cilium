@@ -27,7 +27,7 @@ func assumptions(k *state.Kernel, ifindex uint32, read []state.Area) []string {
 // deviceLabel names the device: lo is the loopback device, and the name of any other is the
 // scenario's.
 func deviceLabel(k *state.Kernel, ifindex uint32) string {
-	if name := deviceName(k, ifindex); name != "lo" {
+	if name := k.DeviceName(ifindex); name != "lo" {
 		return name
 	}
 	return "the loopback device lo"

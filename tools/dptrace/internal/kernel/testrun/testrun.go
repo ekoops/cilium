@@ -14,11 +14,12 @@ import (
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 )
 
 // Loopback is the ifindex of lo, the device a run arrives on unless the caller names another. It
 // always exists, with the address zero.
-const Loopback = 1
+const Loopback = state.Loopback
 
 // Device is a network device of the namespace a run happens in. Broadcast is its broadcast address:
 // the destination of a frame that makes it a broadcast.

@@ -39,7 +39,8 @@ func Inspect(
 		return tr, nil, err
 	}
 	names := newNamer(l.world)
-	c := inspect.NewCapture(names.Map, names.Listed(), names.Variables(), inspect.Points(step)...)
+	c := inspect.NewCapture(
+		names.Map, names.Listed(), names.Variables(), l.kernel, inspect.Points(step)...)
 	if _, err := l.run(ctx, c, c.Watch, opts); err != nil && !isFault(err) {
 		return tr, nil, err
 	}

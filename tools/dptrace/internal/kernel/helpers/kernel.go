@@ -20,6 +20,7 @@ const nsPerSecond = 1_000_000_000
 type Kernel struct {
 	state   *state.Kernel
 	rng     *rand.Rand
+	draws   uint64 // the random numbers drawn so far
 	cookies uint64 // the socket cookies handed out so far
 }
 
@@ -31,6 +32,21 @@ func New(k *state.Kernel) *Kernel {
 		seed = k.Random.Seed
 	}
 	return &Kernel{state: k, rng: rand.New(rand.NewPCG(seed, 0))}
+}
+
+// State is the kernel state the scenario gives, nil when it gives none.
+func (k *Kernel) State() *state.Kernel {
+	return k.state
+}
+
+// Draws is how many random numbers the helpers have drawn.
+func (k *Kernel) Draws() uint64 {
+	return k.draws
+}
+
+// Cookies is how many socket cookies the kernel has handed out.
+func (k *Kernel) Cookies() uint64 {
+	return k.cookies
 }
 
 // Common returns the helpers every program type may call that the emulator implements.
@@ -120,5 +136,6 @@ func (k *Kernel) getPrandomU32(*emu.Machine, [5]uint64) (uint64, error) {
 	if err := k.need(state.AreaRandom); err != nil {
 		return 0, err
 	}
+	k.draws++
 	return uint64(k.rng.Uint32()), nil
 }

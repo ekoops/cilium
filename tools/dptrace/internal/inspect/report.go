@@ -26,11 +26,15 @@ const (
 	Maps Part = "ebpf:maps"
 	// Globals is the global variables of the instances.
 	Globals Part = "ebpf:globals"
+	// Kernel is the areas of the kernel the run goes on in, and what the run changes of them.
+	Kernel Part = "kernel"
+	// Run is what the run itself holds: the kernel version, the last redirect, the tail calls.
+	Run Part = "run"
 )
 
 // Parts returns the parts that exist, in the order they are listed.
 func Parts() []Part {
-	return []Part{Packet, Registers, Stack, Maps, Globals}
+	return []Part{Packet, Registers, Stack, Maps, Globals, Kernel, Run}
 }
 
 // Change says how an item differs between the two ends of a step.
@@ -64,6 +68,8 @@ type Report struct {
 	Stack     *StackPart     `json:"ebpf:stack,omitempty"`
 	Maps      *MapsPart      `json:"ebpf:maps,omitempty"`
 	Globals   *GlobalsPart   `json:"ebpf:globals,omitempty"`
+	Kernel    *KernelPart    `json:"kernel,omitempty"`
+	Run       *RunPart       `json:"run,omitempty"`
 }
 
 // PacketPart is the bytes of the packet by header, the fields read from the headers and the members
@@ -126,9 +132,19 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 		}
 	}
 
+	kernelSpec, wantKernel := find(want, Kernel)
+	kernelList, changedKernel := kernelItems(c.kernel.State(), before.Kernel, after.Kernel)
+	var kernelP *KernelPart
+	if wantKernel {
+		if kernelP, err = kernelPart(kernelList, kernelSpec.Arg); err != nil {
+			return nil, err
+		}
+	}
+
 	packetP, changedPacket := packetPart(packetBefore, packetAfter)
 	regsP, changedRegs := registersPart(before, after, regs.Arg)
 	stackP, changedStack := stackPart(before, after, frame)
+	runP, changedRun := runPart(c.kernel.State(), before.Run, after.Run)
 	r := &Report{
 		Version: Version,
 		Step:    l,
@@ -139,6 +155,8 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 			Stack:     changedStack,
 			Maps:      changedMaps(diffs),
 			Globals:   changedVars(varDiffs),
+			Kernel:    changedKernel,
+			Run:       changedRun,
 		},
 	}
 	if wantPacket {
@@ -152,5 +170,9 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	}
 	r.Maps = mapsP
 	r.Globals = globalsP
+	r.Kernel = kernelP
+	if _, wantRun := find(want, Run); wantRun {
+		r.Run = runP
+	}
 	return r, nil
 }

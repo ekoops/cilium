@@ -19,6 +19,11 @@ func (m *Machine) Depth() int {
 	return m.depth
 }
 
+// TailCalls is how many tail calls the run has made so far, and how many it may make.
+func (m *Machine) TailCalls() (made, limit int) {
+	return m.tailCalls, m.maxTailCalls
+}
+
 // Frame returns a copy of the frame at depth, which is 0 to Depth.
 func (m *Machine) Frame(depth int) Frame {
 	f := &m.frames[depth]

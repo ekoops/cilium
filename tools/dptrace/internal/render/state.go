@@ -50,7 +50,24 @@ func State(t *trace.Trace, r *inspect.Report) string {
 		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Globals, globalsTitle(r, p))
 		writeGlobals(&b, p)
 	}
+	if p := r.Kernel; p != nil {
+		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Kernel, kernelTitle(p))
+		writeRows(&b, p.Items, itemValue)
+	}
+	if p := r.Run; p != nil {
+		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Run, changeCount(countChanged(p.Items)))
+		writeRows(&b, p.Items, itemValue)
+	}
 	return b.String()
+}
+
+// kernelTitle counts the areas of the part that changed.
+func kernelTitle(p *inspect.KernelPart) string {
+	title := changeCount(countChanged(p.Items))
+	if p.Shown != "" {
+		title = p.Shown + ", " + title
+	}
+	return title
 }
 
 // globalsTitle counts the variables that changed, or when the part is for a name, those of the
