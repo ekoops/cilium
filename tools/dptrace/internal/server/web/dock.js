@@ -3,6 +3,8 @@
 
 import {$, el} from "./dom.js";
 import {stateClient} from "./state.js";
+import {globalsTab} from "./tabs/globals.js";
+import {mapsTab} from "./tabs/maps.js";
 import {packetTab} from "./tabs/packet.js";
 import {registersTab} from "./tabs/registers.js";
 import {stackTab} from "./tabs/stack.js";
@@ -13,7 +15,14 @@ const delayMs = 80; // of quiet before a request, so that a held key sends one
 // tells an answer for another step than the selected one.
 export function createDock({describe}) {
   const client = stateClient();
-  const tabs = [packetTab(), registersTab(), stackTab(() => load())];
+  const redraw = () => report && paint();
+  const tabs = [
+    packetTab(),
+    registersTab(),
+    stackTab(() => load()),
+    mapsTab(redraw),
+    globalsTab(redraw),
+  ];
   const scrolls = [];
   let current;
   let active = 0;
@@ -116,6 +125,10 @@ export function createDock({describe}) {
     $("dock").classList.remove("stale");
     badges(report.changed);
     chips(report.changed);
+    paint();
+  }
+
+  function paint() {
     const panel = $("tabpanel");
     panel.replaceChildren(...tabs[active].render(report, view).flat(Infinity));
     if (restore) panel.scrollTop = scrolls[active] ?? 0;
@@ -151,8 +164,9 @@ export function createDock({describe}) {
     b.addEventListener("click", () => {
       followed = {part: tab.part, name};
       reveal = true;
-      if (tabs[active] === tab) markFollowed();
-      else setTab(tabs.indexOf(tab));
+      tab.unfocus?.();
+      if (tabs[active] !== tab) setTab(tabs.indexOf(tab));
+      else if (report) paint();
     });
     const li = el("li");
     li.append(b);
@@ -160,15 +174,19 @@ export function createDock({describe}) {
   }
 
   // markFollowed marks the rows of the item that a click or a chip chose, in the tab in view, and
-  // brings them into view when a chip asked.
+  // when a chip asked opens the section they are in and brings them into view.
   function markFollowed() {
-    const rows = [...$("tabpanel").querySelectorAll("tr[data-name]")];
+    const rows = [...$("tabpanel").querySelectorAll("[data-name]")];
     for (const row of rows) row.removeAttribute("aria-current");
     const there = followed?.part === tabs[active].part
       ? rows.filter((row) => row.dataset.name === followed.name)
       : [];
     for (const row of there) row.ariaCurrent = "true";
-    if (reveal) there[0]?.scrollIntoView({block: "nearest"});
+    if (reveal && there.length > 0) {
+      const section = there[0].closest("details");
+      if (section) section.open = true;
+      there[0].scrollIntoView({block: "nearest"});
+    }
     reveal = false;
   }
 

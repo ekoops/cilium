@@ -38,9 +38,46 @@ export function section(title, items, view, cells) {
   return items.length ? [el("h3", "", title), table(items, view, cells)] : [];
 }
 
+// folder is a section of a tab that opens to show its content. Its line has the mark of what the
+// step did to the section, its label, or its name when it has none, and the value, which is the
+// content of a cell. A section with no content is that line alone. The names of the sections that
+// are open are in opened, which each section keeps up to date.
+export function folder(item, value, content, opened) {
+  const head = el(content.length ? "summary" : "div", "head");
+  head.dataset.name = item.name;
+  head.dataset.change = item.change ?? "";
+  const mark = el("span", "mark", marks[item.change] ?? " ");
+  mark.title = item.change ?? "";
+  const name = el("span", "name", item.label ?? item.name);
+  name.title = item.note ?? "";
+  const cell = el("span", "value");
+  cell.append(...[value].flat());
+  head.append(mark, name, cell);
+  if (content.length === 0) return head;
+
+  const section = el("details", "folder");
+  section.open = opened.has(item.name);
+  section.addEventListener("toggle", () => {
+    if (section.open) opened.add(item.name);
+    else opened.delete(item.name);
+  });
+  section.append(head, ...content);
+  return section;
+}
+
+// folders lists sections one under the other, their names as wide as the longest of the items.
+export function folders(items, sections) {
+  const list = el("div", "folders");
+  const width = Math.max(0, ...items.map((item) => (item.label ?? item.name).length));
+  list.style.setProperty("--name", `${width}ch`);
+  list.append(...sections);
+  return list;
+}
+
 // table lists the items in the view, with a mark for what the step did to each. cells gives the
 // content of the value cell of an item, one for each row it takes. Each row of an item has its name
-// as data, which is how a chip finds it, and the first shows it.
+// as data, which is how a chip finds it, and the first shows its label, or its name when it has
+// none, with the note of the item as a title.
 export function table(items, view, cells = plain()) {
   const t = el("table", "items");
   const body = t.createTBody();
@@ -56,7 +93,8 @@ export function table(items, view, cells = plain()) {
       if (i === 0) {
         mark.textContent = marks[item.change] ?? " ";
         mark.title = item.change ?? "";
-        name.textContent = item.name;
+        name.textContent = item.label ?? item.name;
+        name.title = item.note ?? "";
       }
       const cell = el("td", "value");
       cell.append(...[content].flat());
