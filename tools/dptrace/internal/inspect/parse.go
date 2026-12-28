@@ -10,17 +10,25 @@ import (
 	"strings"
 )
 
-// Spec is a part to show, and its argument, which is empty for none: the register of ebpf:registers
-// or the frame of ebpf:stack.
+// Spec is a part to show, and its argument, which is empty for none: the register of
+// ebpf:registers, the frame of ebpf:stack, the map of ebpf:maps, with the key of one of its entries
+// after a colon, or the variable of ebpf:globals. The maps and the globals also take every, for all
+// of them in full.
 type Spec struct {
 	Part Part
 	Arg  string
 }
 
+// every is the argument that asks a part for all it has: every map with all its entries, every
+// variable whatever it holds.
+const every = "*"
+
 // arguments gives the kind of argument each part that takes one has.
 var arguments = map[Part]string{
 	Registers: "<register>",
 	Stack:     "<frame>",
+	Maps:      "<map>[:<key>]|" + every,
+	Globals:   "<name>|" + every,
 }
 
 // Parse reads the list of parts to show: specifiers separated by commas, each a part, and its
@@ -70,8 +78,23 @@ func (p Part) check(arg string) error {
 		if n, err := strconv.Atoi(arg); err != nil || n < 0 {
 			return fmt.Errorf("part %q: %q is not a frame, which is a depth from 0", p, arg)
 		}
+	case p == Maps:
+		name, key, hasKey := strings.Cut(arg, ":")
+		if name == "" || hasKey && (key == "" || name == every) {
+			return fmt.Errorf("part %q: %q is not a map, which is a name and after a colon a key, "+
+				"or %s for all of them", p, arg, every)
+		}
+	case p == Globals && !isVariable(arg):
+		return fmt.Errorf("part %q: %q is not a variable, which is a name or instance/name, "+
+			"or %s for all of them", p, arg, every)
 	}
 	return nil
+}
+
+// isVariable says whether arg is a variable name, with its instance before a slash or without.
+func isVariable(arg string) bool {
+	i := strings.LastIndex(arg, "/")
+	return arg != "" && i != 0 && i != len(arg)-1
 }
 
 // Short is the name of the part without its group, which is ebpf: for the parts of the machine.

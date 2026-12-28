@@ -24,14 +24,17 @@ type Slot struct {
 }
 
 // Collection holds the maps and programs of a spec. Specs are the specs of the maps, which have the
-// BTF types of their keys and values. A program the emulator cannot run is not in Programs:
-// Unlinked says why, and Broken lists the program array slots that should have held it.
+// BTF types of their keys and values. Variables are the global variables of the spec, each in the
+// map that holds its data section: the one in Maps named SectionName. A program the emulator cannot
+// run is not in Programs: Unlinked says why, and Broken lists the program array slots that should
+// have held it.
 type Collection struct {
-	Maps     map[string]emu.Map
-	Specs    map[string]*ebpf.MapSpec
-	Programs map[string]*emu.Program
-	Unlinked map[string]error
-	Broken   map[Slot]string
+	Maps      map[string]emu.Map
+	Specs     map[string]*ebpf.MapSpec
+	Variables map[string]*ebpf.VariableSpec
+	Programs  map[string]*emu.Program
+	Unlinked  map[string]error
+	Broken    map[Slot]string
 }
 
 // programSetter is the program array the loader fills.
@@ -54,11 +57,12 @@ type mapSetter interface {
 // nil.
 func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Collection, error) {
 	c := &Collection{
-		Maps:     make(map[string]emu.Map, len(spec.Maps)),
-		Specs:    spec.Maps,
-		Programs: make(map[string]*emu.Program, len(spec.Programs)),
-		Unlinked: make(map[string]error),
-		Broken:   make(map[Slot]string),
+		Maps:      make(map[string]emu.Map, len(spec.Maps)),
+		Specs:     spec.Maps,
+		Variables: spec.Variables,
+		Programs:  make(map[string]*emu.Program, len(spec.Programs)),
+		Unlinked:  make(map[string]error),
+		Broken:    make(map[Slot]string),
 	}
 
 	reused := make(map[string]bool)

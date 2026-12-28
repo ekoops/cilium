@@ -4,8 +4,11 @@
 package maptypes
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/cilium/ebpf"
 
@@ -69,6 +72,20 @@ func (t *LPMTrie) Lookup(key []byte) ([]byte, bool) {
 			return nil, false
 		}
 		bits--
+	}
+}
+
+// Each calls f for every element, with its key and its value, until f returns true: by prefix
+// length, then by data. A key has the data past its prefix length zeroed, as the trie keeps it.
+func (t *LPMTrie) Each(f func(key, value []byte) bool) {
+	prefixes := slices.SortedFunc(maps.Keys(t.items), func(a, b prefix) int {
+		return cmp.Or(cmp.Compare(a.bits, b.bits), cmp.Compare(a.data, b.data))
+	})
+	for _, p := range prefixes {
+		key := append(binary.LittleEndian.AppendUint32(nil, p.bits), p.data...)
+		if f(key, t.items[p]) {
+			return
+		}
 	}
 }
 

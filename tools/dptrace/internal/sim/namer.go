@@ -5,12 +5,16 @@ package sim
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/cilium/ebpf"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
 	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
@@ -82,6 +86,45 @@ func (n *namer) Fields(m emu.Map, key bool, b []byte) any {
 		return nil
 	}
 	return v
+}
+
+// Listed gives the maps of the world that a capture reads, by name. The data sections are left out:
+// their variables are not entries. A map the instances share is one map. When different maps have
+// one name, each is named after its instance, as instance/name.
+func (n *namer) Listed() []inspect.Map {
+	type owned struct {
+		instance string
+		m        inspect.Map
+	}
+	byName := make(map[string][]owned)
+	for _, in := range n.world.Instances {
+		for _, key := range slices.Sorted(maps.Keys(in.Collection.Maps)) {
+			if strings.HasPrefix(key, ".") {
+				continue
+			}
+
+			spec := in.Collection.Specs[key]
+			name := collection.MapName(key, spec)
+			mp := in.Collection.Maps[key]
+			if slices.ContainsFunc(byName[name], func(o owned) bool { return o.m.Map == mp }) {
+				continue
+			}
+			byName[name] = append(byName[name], owned{in.Name, inspect.Map{Map: mp, Spec: spec}})
+		}
+	}
+
+	var out []inspect.Map
+	for name, owners := range byName {
+		for _, o := range owners {
+			o.m.Name = name
+			if len(owners) > 1 {
+				o.m.Name = o.instance + "/" + name
+			}
+			out = append(out, o.m)
+		}
+	}
+	slices.SortFunc(out, func(a, b inspect.Map) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 func (n *namer) Unlinked(m emu.Map, slot uint32) error {

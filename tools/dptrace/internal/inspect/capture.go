@@ -20,11 +20,14 @@ type Context interface {
 }
 
 // State is the state of a run at one point. The members have no Change. Frames go from the program
-// the run started with to the one that runs.
+// the run started with to the one that runs. Maps has the entries of each map the capture was
+// given, in its order, and Vars the bytes of each variable.
 type State struct {
 	Packet  []byte
 	Members []Item
 	Frames  []Frame
+	Maps    [][]Entry
+	Vars    [][]byte
 }
 
 // Capture is the observer of a replay. It keeps the state at the points it is given, which are
@@ -33,16 +36,26 @@ type Capture struct {
 	ctx     Context
 	machine *emu.Machine // the machine of the run, seen at its instructions
 	mapName func(emu.Map) string
+	maps    []Map
+	vars    []Variable
 	points  []uint64 // in order, none twice
 	states  []State  // those of the points the run got to
 	insns   uint64   // the instructions started
 }
 
 // NewCapture returns a capture of the state at points. mapName gives the name of a map, for the
-// registers that point to one.
-func NewCapture(mapName func(emu.Map) string, points ...uint64) *Capture {
+// registers that point to one, maps are the maps whose entries it keeps and vars the variables
+// whose bytes it keeps.
+func NewCapture(
+	mapName func(emu.Map) string,
+	maps []Map,
+	vars []Variable,
+	points ...uint64,
+) *Capture {
 	return &Capture{
 		mapName: mapName,
+		maps:    maps,
+		vars:    vars,
 		points:  slices.Compact(slices.Sorted(slices.Values(points))),
 	}
 }
@@ -70,7 +83,18 @@ func (c *Capture) take() {
 		return
 	}
 	if n := len(c.states); n < len(c.points) && c.points[n] == c.insns {
-		s := State{Packet: slices.Clone(c.ctx.Packet()), Frames: frames(c.machine, c.mapName)}
+		s := State{
+			Packet: slices.Clone(c.ctx.Packet()),
+			Frames: frames(c.machine, c.mapName),
+			Maps:   make([][]Entry, len(c.maps)),
+			Vars:   make([][]byte, len(c.vars)),
+		}
+		for i, m := range c.maps {
+			s.Maps[i] = m.entries()
+		}
+		for i, v := range c.vars {
+			s.Vars[i] = v.read()
+		}
 		for name, value := range c.ctx.Members() {
 			s.Members = append(s.Members, Item{Name: name, Value: value})
 		}

@@ -52,11 +52,13 @@ type World struct {
 }
 
 // Instance is one loaded copy of an object. File names in source lines are relative to SourceDir.
+// Variables are the global variables the instance shows: what Declared gives, or a view of them.
 type Instance struct {
 	Name       string
 	Collection *collection.Collection
 	Types      map[string]ebpf.ProgramType
 	SourceDir  string
+	Variables  []inspect.Variable
 }
 
 // Run runs the packet of the scenario from its start program and returns the trace. A run that

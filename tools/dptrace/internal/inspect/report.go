@@ -22,11 +22,15 @@ const (
 	Registers Part = "ebpf:registers"
 	// Stack is the stack of a frame.
 	Stack Part = "ebpf:stack"
+	// Maps is the entries of the maps.
+	Maps Part = "ebpf:maps"
+	// Globals is the global variables of the instances.
+	Globals Part = "ebpf:globals"
 )
 
 // Parts returns the parts that exist, in the order they are listed.
 func Parts() []Part {
-	return []Part{Packet, Registers, Stack}
+	return []Part{Packet, Registers, Stack, Maps, Globals}
 }
 
 // Change says how an item differs between the two ends of a step.
@@ -58,6 +62,8 @@ type Report struct {
 	Packet    *PacketPart    `json:"packet,omitempty"`
 	Registers *RegistersPart `json:"ebpf:registers,omitempty"`
 	Stack     *StackPart     `json:"ebpf:stack,omitempty"`
+	Maps      *MapsPart      `json:"ebpf:maps,omitempty"`
+	Globals   *GlobalsPart   `json:"ebpf:globals,omitempty"`
 }
 
 // PacketPart is the bytes of the packet by header, the fields read from the headers and the members
@@ -103,6 +109,22 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	if err != nil {
 		return nil, err
 	}
+	mapsSpec, wantMaps := find(want, Maps)
+	diffs := diffMaps(c.maps, before, after)
+	var mapsP *MapsPart
+	if wantMaps {
+		if mapsP, err = mapsPart(diffs, mapsSpec.Arg); err != nil {
+			return nil, err
+		}
+	}
+	globalsSpec, wantGlobals := find(want, Globals)
+	varDiffs := diffVars(c.vars, before, after)
+	var globalsP *GlobalsPart
+	if wantGlobals {
+		if globalsP, err = globalsPart(varDiffs, globalsSpec.Arg); err != nil {
+			return nil, err
+		}
+	}
 
 	packetP, changedPacket := packetPart(packetBefore, packetAfter)
 	regsP, changedRegs := registersPart(before, after, regs.Arg)
@@ -115,6 +137,8 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 			Packet:    changedPacket,
 			Registers: changedRegs,
 			Stack:     changedStack,
+			Maps:      changedMaps(diffs),
+			Globals:   changedVars(varDiffs),
 		},
 	}
 	if wantPacket {
@@ -126,5 +150,7 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	if wantStack {
 		r.Stack = stackP
 	}
+	r.Maps = mapsP
+	r.Globals = globalsP
 	return r, nil
 }

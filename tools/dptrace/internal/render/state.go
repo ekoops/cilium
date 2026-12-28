@@ -42,7 +42,46 @@ func State(t *trace.Trace, r *inspect.Report) string {
 			changeCount(countChanged(p.Words)))
 		writeRows(&b, p.Words, wordValue)
 	}
+	if p := r.Maps; p != nil {
+		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Maps, mapsTitle(r, p))
+		writeMaps(&b, p)
+	}
+	if p := r.Globals; p != nil {
+		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Globals, globalsTitle(r, p))
+		writeGlobals(&b, p)
+	}
 	return b.String()
+}
+
+// globalsTitle counts the variables that changed, or when the part is for a name, those of the
+// variables it lists.
+func globalsTitle(r *inspect.Report, p *inspect.GlobalsPart) string {
+	if p.Shown == "" {
+		return changeCount(len(r.Changed[inspect.Globals]))
+	}
+
+	changed := 0
+	for _, g := range p.Groups {
+		for _, v := range g.Variables {
+			if v.Change != "" {
+				changed++
+			}
+		}
+	}
+	return fmt.Sprintf("%s, %s", p.Shown, changeCount(changed))
+}
+
+// mapsTitle counts the maps that changed, or when the part is for one map, its entries that did.
+func mapsTitle(r *inspect.Report, p *inspect.MapsPart) string {
+	if p.Shown == "" {
+		return changeCount(len(r.Changed[inspect.Maps]))
+	}
+	for _, m := range p.Maps {
+		if m.Name == p.Shown {
+			return fmt.Sprintf("%s, %s", m.Name, changeCount(countChanged(m.Entries)))
+		}
+	}
+	return p.Shown
 }
 
 func changedParts(changed map[inspect.Part][]string) string {
@@ -98,6 +137,77 @@ func writeRows(b *strings.Builder, items []inspect.Item, value func(inspect.Item
 	width := nameWidth(items)
 	for _, it := range items {
 		fmt.Fprintf(b, "%s %-*s  %s\n", mark(it.Change), width, it.Name, value(it))
+	}
+}
+
+// writeMaps prints a line for each map, and under it the entries of the part: a mark, the key and
+// the value, which for a changed entry is old -> new. A part asked for one map prints that map.
+func writeMaps(b *strings.Builder, p *inspect.MapsPart) {
+	maps := slices.DeleteFunc(slices.Clone(p.Maps), func(m inspect.MapItem) bool {
+		return p.Shown != "" && m.Name != p.Shown
+	})
+	width := 0
+	for _, m := range maps {
+		width = max(width, len(m.Name))
+	}
+
+	for _, m := range maps {
+		value := m.Value
+		if m.Change == inspect.Changed && m.Old != m.Value {
+			value = m.Old + " -> " + m.Value
+		}
+		fmt.Fprintf(b, "%s %-*s  %s\n", mark(m.Change), width, m.Name, value)
+		writeEntries(b, m)
+	}
+}
+
+// writeGlobals prints a line for each group, and under it the variables of the part: a mark, the
+// name and the value, which for a changed variable is old -> new. A part asked for a name also
+// prints what the variables are for.
+func writeGlobals(b *strings.Builder, p *inspect.GlobalsPart) {
+	groupWidth := 0
+	for _, g := range p.Groups {
+		groupWidth = max(groupWidth, len(g.Name))
+	}
+
+	for _, g := range p.Groups {
+		fmt.Fprintf(b, "%s %-*s  %s\n", mark(g.Change), groupWidth, g.Name, g.Value)
+
+		prefix := g.Instance + "/"
+		width := 0
+		for _, v := range g.Variables {
+			width = max(width, len(strings.TrimPrefix(v.Name, prefix)))
+		}
+		for _, v := range g.Variables {
+			name := strings.TrimPrefix(v.Name, prefix)
+			fmt.Fprintf(b, "    %s %-*s  %s\n", mark(v.Change), width, name, itemValue(v.Item))
+			if p.Shown != "" && v.Note != "" {
+				fmt.Fprintf(b, "        %s\n", v.Note)
+			}
+		}
+
+		switch g.Zero {
+		case 0:
+		case 1:
+			b.WriteString("      ... 1 more variable, zero\n")
+		default:
+			fmt.Fprintf(b, "      ... %d more variables, all zero\n", g.Zero)
+		}
+	}
+}
+
+func writeEntries(b *strings.Builder, m inspect.MapItem) {
+	width, listed := nameWidth(m.Entries), 0
+	for _, e := range m.Entries {
+		fmt.Fprintf(b, "    %s %-*s  %s\n", mark(e.Change), width, e.Name, itemValue(e))
+		if e.Change != inspect.Removed {
+			listed++
+		}
+	}
+	if more := m.Total - listed; m.Truncated && more == 1 {
+		b.WriteString("      ... 1 more entry\n")
+	} else if m.Truncated {
+		fmt.Fprintf(b, "      ... %d more entries\n", more)
 	}
 }
 

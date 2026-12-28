@@ -134,10 +134,14 @@ func (p *prepared) link(
 	for name, prog := range p.spec.Programs {
 		types[name] = prog.Type
 	}
-	return sim.Instance{
+	inst := sim.Instance{
 		Name:       in.Name,
 		Collection: coll,
 		Types:      types,
 		SourceDir:  buildDir(p.spec, in.Object),
-	}, nil
+	}
+	if inst.Variables, err = variables(inst, p.spec, cpu); err != nil {
+		return sim.Instance{}, err
+	}
+	return inst, nil
 }
