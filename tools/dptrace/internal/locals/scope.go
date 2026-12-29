@@ -54,3 +54,23 @@ func (t *tree) variables(chain []*die) []declared {
 	}
 	return out
 }
+
+// hideInlined returns the chain without the inlined calls that gdb hides at a stop at address a
+// (skip_inline_frames): from the innermost scope outward, a call is hidden when its entry is a, or
+// when a group of its instructions starts at a, which is when the address before a is not in it. A
+// lexical block does not end the walk; the first call that is not hidden does. Whatever is inside
+// the outermost hidden call goes with it.
+func (t *tree) hideInlined(chain []*die, a uint64) []*die {
+	keep := len(chain)
+	for i := len(chain) - 1; i > 0; i-- {
+		s := chain[i]
+		if s.tag != dwarf.TagInlinedSubroutine {
+			continue
+		}
+		if s.ranges[0][0] != a && slices.Contains(t.chain(a-1), s) {
+			break
+		}
+		keep = i
+	}
+	return chain[:keep]
+}

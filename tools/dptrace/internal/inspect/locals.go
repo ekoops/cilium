@@ -49,7 +49,7 @@ func readLocals(
 	if back {
 		pc--
 	}
-	vars, err := prog.Variables(pc, f.Regs, m.Memory().Bytes)
+	vars, err := prog.Variables(pc, !back, f.Regs, m.Memory().Bytes)
 	if err != nil {
 		return nil, err.Error()
 	}
