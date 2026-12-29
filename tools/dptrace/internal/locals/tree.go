@@ -22,6 +22,8 @@ type die struct {
 	list     int64  // the index of a location list, or -1
 	hasConst bool
 	constant any
+	callFile int64 // of an inlined call: its file, by the index in the files of the unit
+	callLine int64
 }
 
 // tree is the entries of the functions of the object: the subprograms, the blocks and inlined calls
@@ -123,6 +125,10 @@ func (d *Debug) newDIE(e *dwarf.Entry) (*die, error) {
 			}
 		case dwarf.AttrConstValue:
 			n.hasConst, n.constant = true, f.Val
+		case dwarf.AttrCallFile:
+			n.callFile, _ = f.Val.(int64)
+		case dwarf.AttrCallLine:
+			n.callLine, _ = f.Val.(int64)
 		}
 	}
 

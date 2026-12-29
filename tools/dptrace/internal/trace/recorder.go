@@ -21,7 +21,7 @@ import (
 
 // Namer says what the pointers a machine reports stand for.
 type Namer interface {
-	Program(p *emu.Program) (Ref, []source.Line)
+	Program(p *emu.Program) (Ref, Code)
 	Map(m emu.Map) string
 	// Fields reads the bytes of a key or a value of a map as the BTF type of the object says. It
 	// returns nil for a map that has no such type.
@@ -36,8 +36,8 @@ type Namer interface {
 type Decoder func(m string, cpu uint32, sample []byte) (string, bool)
 
 type program struct {
-	ref   Ref
-	lines []source.Line
+	ref  Ref
+	code Code
 }
 
 // location is where a step sits in the segments.
@@ -55,7 +55,7 @@ type Recorder struct {
 	insns    uint64       // the number of instructions started
 	open     *location    // the line step that has not ended yet
 	cur      *emu.Program // the program the next step belongs to, nil after a tail call
-	lines    []source.Line
+	walk     walk
 	last     source.Line // the last line recorded in the segment
 	replaced bool        // the next helper call repeats what a map access or an event said
 	read     map[state.Area]bool
@@ -92,7 +92,7 @@ func (r *Recorder) Finish() {
 	if r.failure == nil && len(r.segments) > 0 {
 		r.checkPacket(r.insns)
 	}
-	r.endLine(r.insns)
+	r.endLine(r.insns, 0)
 }
 
 // Redirect returns where the last redirect helper that took effect sent the packet, or nil.
@@ -130,7 +130,7 @@ func (r *Recorder) Error(err error) *Error {
 	return r.describe(err)
 }
 
-func (r *Recorder) Insn(_ *emu.Machine, p *emu.Program, index int) {
+func (r *Recorder) Insn(m *emu.Machine, p *emu.Program, index int) {
 	r.insns++
 	if r.failure != nil {
 		return
@@ -139,15 +139,21 @@ func (r *Recorder) Insn(_ *emu.Machine, p *emu.Program, index int) {
 		r.enter(p)
 	}
 
-	line := r.lines[index]
-	if line.IsZero() || line == r.last {
+	at, ok := r.walk.at(index, m.Depth())
+	if !ok {
 		return
 	}
-	r.last = line
+	r.last = at.line
 	start := r.insns - 1
 	r.checkPacket(start)
-	r.endLine(start)
-	r.add(Step{Line: &line, Insns: Span{Start: start}})
+	first := at.withLine(at.shown)
+	r.endLine(start, first)
+	for i := first; i < len(at.hidden); {
+		call, next := at.hidden[i].Line, at.withLine(i+1)
+		r.add(Step{Line: &call, Insns: Span{start, start}, Shown: Shown{i, next}})
+		i = next
+	}
+	r.add(Step{Line: &at.line, Insns: Span{Start: start}, Shown: Shown{Start: len(at.hidden)}})
 }
 
 // checkPacket records the change of the packet since the last time, whoever made it: the lines
@@ -168,12 +174,14 @@ func (r *Recorder) checkPacket(at uint64) {
 	r.packetSeen, r.packetAt = slices.Clone(now), at
 }
 
-// endLine ends the line step that has not ended yet, if there is one, after end instructions.
-func (r *Recorder) endLine(end uint64) {
+// endLine ends the line step that has not ended yet, if there is one, after end instructions, with
+// shown of the calls that start at the next one shown.
+func (r *Recorder) endLine(end uint64, shown int) {
 	if r.open == nil {
 		return
 	}
-	r.segments[r.open.segment].Steps[r.open.step].Insns.End = end
+	step := &r.segments[r.open.segment].Steps[r.open.step]
+	step.Insns.End, step.Shown.End = end, shown
 	r.open = nil
 }
 
@@ -206,14 +214,14 @@ func (r *Recorder) Event(e any) {
 
 func (r *Recorder) enter(p *emu.Program) {
 	info := r.program(p)
-	r.cur, r.lines, r.last = p, info.lines, source.Line{}
+	r.cur, r.last, r.walk = p, source.Line{}, walk{code: info.code}
 	r.segments = append(r.segments, Segment{Ref: info.ref})
 }
 
 func (r *Recorder) program(p *emu.Program) program {
 	info, ok := r.progs[p]
 	if !ok {
-		info.ref, info.lines = r.namer.Program(p)
+		info.ref, info.code = r.namer.Program(p)
 		r.progs[p] = info
 	}
 	return info
@@ -276,11 +284,11 @@ func (r *Recorder) tailCall(e emu.TailCall) {
 	r.add(Step{TailCall: tc, Insns: call})
 
 	if e.Target != nil {
-		r.endLine(call.Start)
+		r.endLine(call.Start, 0)
 		r.cur = nil
 	}
 	if stop != nil {
-		r.endLine(call.End)
+		r.endLine(call.End, 0)
 		ref := r.program(r.cur).ref
 		r.failure = &Error{Message: stop.Error(), Program: &ref}
 		if line := r.last; !line.IsZero() {
@@ -336,7 +344,7 @@ func (r *Recorder) describe(err error) *Error {
 
 	info := r.program(inner.Program)
 	res := &Error{Message: cause(inner.Err), Program: &info.ref}
-	if line := info.lines[inner.Index]; !line.IsZero() {
+	if line := info.code.Lines[inner.Index]; !line.IsZero() {
 		res.Line = &line
 	}
 	return res

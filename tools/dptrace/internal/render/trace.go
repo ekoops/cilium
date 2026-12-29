@@ -90,6 +90,8 @@ func measure(t *trace.Trace) widths {
 func writeStep(b *strings.Builder, s trace.Step, w widths) {
 	fmt.Fprintf(b, "%*d", w.number, s.N)
 	switch {
+	case s.Line != nil && s.Line.Text == "":
+		fmt.Fprintf(b, "  %s\n", s.Line)
 	case s.Line != nil:
 		fmt.Fprintf(b, "  %-*s  %s\n", w.location, s.Line, s.Line.Text)
 	case s.Helper != nil:

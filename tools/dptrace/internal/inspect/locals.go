@@ -33,11 +33,13 @@ type Local struct {
 }
 
 // readLocals reads the variables that are in scope in a frame. back says that the frame is stopped
-// after the instruction it ran last, and not before the one it runs next.
+// after the instruction it ran last, and not before the one it runs next, where shown of the calls
+// that start there are shown.
 func readLocals(
 	m *emu.Machine,
 	f emu.Frame,
 	back bool,
+	shown int,
 	mapName func(emu.Map) string,
 	debug Debug,
 ) ([]Local, string) {
@@ -49,7 +51,7 @@ func readLocals(
 	if back {
 		pc--
 	}
-	vars, err := prog.Variables(pc, !back, f.Regs, m.Memory().Bytes)
+	vars, err := prog.Variables(pc, !back, shown, f.Regs, m.Memory().Bytes)
 	if err != nil {
 		return nil, err.Error()
 	}

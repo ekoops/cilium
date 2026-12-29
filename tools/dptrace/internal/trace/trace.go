@@ -64,7 +64,8 @@ type Segment struct {
 type Span struct{ Start, End uint64 }
 
 // Step is one thing that happened in a segment. N numbers it in the run, from 1 and across tail
-// calls. Exactly one of the fields from Line to Packet is set. Insns and Since are not in the JSON.
+// calls. Exactly one of the fields from Line to Packet is set. Insns, Shown and Since are not in
+// the JSON.
 type Step struct {
 	N        int          `json:"n"`
 	Line     *source.Line `json:"line,omitempty"` // entered
@@ -81,7 +82,14 @@ type Step struct {
 	// Since is, for a packet step, how many instructions had run when the packet was last
 	// described: the packet it changes is the one at that point.
 	Since uint64 `json:"-"`
+	// Shown is how many of the inlined calls that start at an end of the step were shown there. A
+	// debugger hides them at a stop and shows them one at a time, each a line step with no
+	// instruction.
+	Shown Shown `json:"-"`
 }
+
+// Shown is a count at the start and at the end of a step.
+type Shown struct{ Start, End int }
 
 // Located is a step with the program it ran in.
 type Located struct {

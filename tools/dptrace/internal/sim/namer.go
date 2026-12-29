@@ -59,12 +59,23 @@ func newNamer(w *World) *namer {
 	return n
 }
 
-func (n *namer) Program(p *emu.Program) (trace.Ref, []source.Line) {
+func (n *namer) Program(p *emu.Program) (trace.Ref, trace.Code) {
 	info, ok := n.progs[p]
 	if !ok {
 		info.ref = trace.Ref{Instance: "?", Program: p.Name()}
 	}
-	return info.ref, source.Lines(p.Instructions(), info.dir)
+
+	insns := p.Instructions()
+	code := trace.Code{
+		Lines: source.Lines(insns, info.dir),
+		Rows:  source.NewRows(insns, info.dir),
+	}
+	if info.debug != nil {
+		if d, err := info.debug(); err == nil {
+			code.Scopes = newScopes(d.Program(insns), code.Rows, info.dir)
+		}
+	}
+	return info.ref, code
 }
 
 func (n *namer) Map(m emu.Map) string {

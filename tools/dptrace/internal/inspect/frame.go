@@ -40,8 +40,14 @@ type Target struct {
 
 // frames reads the frames of the machine, from the one of the program the run started with to the
 // one that runs. The frames that call are stopped at their call, and so are all of them once the
-// run has ended.
-func frames(m *emu.Machine, mapName func(emu.Map) string, debug Debug, ended bool) []Frame {
+// run has ended. shown is how many of the calls that start at the instruction that runs are shown.
+func frames(
+	m *emu.Machine,
+	mapName func(emu.Map) string,
+	debug Debug,
+	ended bool,
+	shown int,
+) []Frame {
 	out := make([]Frame, m.Depth()+1)
 	for depth := range out {
 		f := m.Frame(depth)
@@ -50,7 +56,7 @@ func frames(m *emu.Machine, mapName func(emu.Map) string, debug Debug, ended boo
 			out[depth].Regs[i] = Reg{Val: v, To: target(m, v, mapName)}
 		}
 		out[depth].Locals, out[depth].LocalsNote = readLocals(
-			m, f, ended || depth < m.Depth(), mapName, debug)
+			m, f, ended || depth < m.Depth(), shown, mapName, debug)
 	}
 	return out
 }

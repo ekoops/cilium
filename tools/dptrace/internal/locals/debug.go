@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/cilium/ebpf/btf"
@@ -38,6 +39,7 @@ type Debug struct {
 	sections map[string][]byte // the .debug_ sections, with their relocations applied
 	funcs    map[string]uint64 // the address of each function of the object, by name
 	addrs    []uint64          // the address table of the unit
+	files    []string          // the source files of the unit, by the index that call_file holds
 	locBase  uint64            // where the location lists start in .debug_loclists
 	tree     *tree
 	lists    map[uint64][]entry
@@ -106,10 +108,39 @@ func Open(data []byte) (*Debug, error) {
 		d.addrs = append(d.addrs, binary.LittleEndian.Uint64(table[off:]))
 	}
 
+	if d.files, err = d.sourceFiles(unit); err != nil {
+		return nil, err
+	}
 	if d.tree, err = d.readTree(r, unit); err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// sourceFiles returns the file names of the line program of the unit, which an inlined call names
+// its file by, as absolute paths.
+func (d *Debug) sourceFiles(unit *dwarf.Entry) ([]string, error) {
+	lr, err := d.dwarf.LineReader(unit)
+	if err != nil {
+		return nil, fmt.Errorf("reading the line program: %w", err)
+	}
+	if lr == nil {
+		return nil, nil
+	}
+
+	dir, _ := unit.Val(dwarf.AttrCompDir).(string)
+	var files []string
+	for _, f := range lr.Files() {
+		var name string
+		if f != nil {
+			name = f.Name
+			if !path.IsAbs(name) {
+				name = path.Join(dir, name)
+			}
+		}
+		files = append(files, name)
+	}
+	return files, nil
 }
 
 // addrAt is the address at index i of the address table, which the forms addrx and the entries

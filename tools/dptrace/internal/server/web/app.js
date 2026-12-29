@@ -359,7 +359,7 @@ async function showSource(at) {
     const tr = $("source-rows").children[at.line - 1];
     markCurrent($("source-rows"), tr);
     tr?.scrollIntoView({block: "center"});
-    const changed = lines[at.line - 1]?.trim() !== at.text.trim();
+    const changed = at.text !== "" && lines[at.line - 1]?.trim() !== at.text.trim();
     $("source-note").textContent = changed ? "changed since the object was built" : "";
   } catch (err) {
     if (wantedLine !== at) return;

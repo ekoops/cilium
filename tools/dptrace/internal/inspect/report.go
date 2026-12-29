@@ -83,11 +83,13 @@ type PacketPart struct {
 	Members []Item `json:"members"`
 }
 
-// Points are the moments of the run whose state a report of the step needs, counted in the
-// instructions that had run.
-func Points(l trace.Located) []uint64 {
+// Points are the moments of the run whose state a report of the step needs.
+func Points(l trace.Located) []Point {
 	s := packetSpan(l)
-	return []uint64{s.Start, s.End, l.Insns.Start, l.Insns.End}
+	return []Point{
+		{Insns: s.Start}, {Insns: s.End},
+		{l.Insns.Start, l.Shown.Start}, {l.Insns.End, l.Shown.End},
+	}
 }
 
 // packetSpan is the stretch the packet part compares. A packet step says what changed since the
@@ -102,11 +104,13 @@ func packetSpan(l trace.Located) trace.Span {
 // Build compares the state c holds at the points of the step and returns the report. want lists the
 // parts to fill in.
 func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Report, error) {
-	packetBefore, packetAfter, err := c.between(packetSpan(l))
+	span := packetSpan(l)
+	packetBefore, packetAfter, err := c.between(Point{Insns: span.Start}, Point{Insns: span.End})
 	if err != nil {
 		return nil, err
 	}
-	before, after, err := c.between(l.Insns)
+	before, after, err := c.between(
+		Point{l.Insns.Start, l.Shown.Start}, Point{l.Insns.End, l.Shown.End})
 	if err != nil {
 		return nil, err
 	}

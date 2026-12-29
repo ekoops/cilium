@@ -39,11 +39,13 @@ type Variable struct {
 
 // Variables returns the parameters and variables that are in scope at instruction pc of the
 // program, the innermost scope first, with what each holds. stopped says that the frame is stopped
-// before pc, where the inlined calls that start at pc are not entered yet. regs are the registers
-// of the frame that pc is in, and mem reads the memory of the machine.
+// before pc, where the inlined calls that start at pc are not entered yet, and shown how many of
+// them the debugger has shown since, the outermost first. regs are the registers of the frame that
+// pc is in, and mem reads the memory of the machine.
 func (p *Program) Variables(
 	pc int,
 	stopped bool,
+	shown int,
 	regs [11]uint64,
 	mem func(addr uint64, n int) ([]byte, error),
 ) ([]Variable, error) {
@@ -56,7 +58,7 @@ func (p *Program) Variables(
 		return nil, fmt.Errorf("no debug information for instruction %d", pc)
 	}
 	if stopped {
-		chain = p.d.tree.hideInlined(chain, addr)
+		chain = p.d.tree.hideInlined(chain, addr, shown)
 	}
 
 	var out []Variable
