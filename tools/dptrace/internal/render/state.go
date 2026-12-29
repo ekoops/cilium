@@ -58,7 +58,31 @@ func State(t *trace.Trace, r *inspect.Report) string {
 		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Run, changeCount(countChanged(p.Items)))
 		writeRows(&b, p.Items, itemValue)
 	}
+	if p := r.Locals; p != nil {
+		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Locals, localsTitle(r, p))
+		writeLocals(&b, p)
+	}
 	return b.String()
+}
+
+// localsTitle counts the variables that changed, or when the part is for a name, those of the
+// variables it lists.
+func localsTitle(r *inspect.Report, p *inspect.LocalsPart) string {
+	if p.Shown == "" {
+		return changeCount(len(r.Changed[inspect.Locals]))
+	}
+
+	changed := 0
+	for _, f := range p.Frames {
+		for _, g := range f.Groups {
+			for _, v := range g.Variables {
+				if v.Change != "" {
+					changed++
+				}
+			}
+		}
+	}
+	return fmt.Sprintf("%s, %s", p.Shown, changeCount(changed))
 }
 
 // kernelTitle counts the areas of the part that changed.
@@ -209,6 +233,57 @@ func writeGlobals(b *strings.Builder, p *inspect.GlobalsPart) {
 			b.WriteString("      ... 1 more variable, zero\n")
 		default:
 			fmt.Fprintf(b, "      ... %d more variables, all zero\n", g.Zero)
+		}
+	}
+}
+
+// writeLocals prints each frame, with a heading when the part has more than one, and in it a line
+// for each group and under it the variables: a mark, the name, the value, which for a changed
+// variable is old -> new, and in brackets what the value was read from.
+func writeLocals(b *strings.Builder, p *inspect.LocalsPart) {
+	if len(p.Frames) == 0 {
+		fmt.Fprintf(b, "no variable named %q is in scope\n", p.Shown)
+		return
+	}
+
+	for _, f := range p.Frames {
+		if len(p.Frames) > 1 {
+			fmt.Fprintf(b, "frame %d  %s\n", f.Depth, f.Func)
+		}
+		if f.Note != "" {
+			fmt.Fprintf(b, "  %s\n", f.Note)
+		}
+
+		groupWidth := 0
+		for _, g := range f.Groups {
+			groupWidth = max(groupWidth, len(g.Name))
+		}
+		for _, g := range f.Groups {
+			value := g.Value
+			if g.Change == inspect.Changed && g.Old != g.Value {
+				value = g.Old + " -> " + g.Value
+			} else if g.Change == inspect.Removed {
+				value = g.Old
+			}
+			if g.Inlined {
+				value += ", inlined"
+			}
+			fmt.Fprintf(b, "%s %-*s  %s\n", mark(g.Change), groupWidth, g.Name, value)
+
+			width := 0
+			for _, v := range g.Variables {
+				width = max(width, len(v.Name))
+			}
+			for _, v := range g.Variables {
+				fmt.Fprintf(b, "    %s %-*s  %s", mark(v.Change), width, v.Name, itemValue(v.Item))
+				if v.Where != "" {
+					fmt.Fprintf(b, "  [%s]", v.Where)
+				}
+				b.WriteString("\n")
+				if v.Note != "" {
+					fmt.Fprintf(b, "        %s\n", v.Note)
+				}
+			}
 		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/testrun"
+	"github.com/cilium/cilium/tools/dptrace/internal/locals"
 	"github.com/cilium/cilium/tools/dptrace/internal/packet"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/trace"
@@ -53,12 +54,14 @@ type World struct {
 
 // Instance is one loaded copy of an object. File names in source lines are relative to SourceDir.
 // Variables are the global variables the instance shows: what Declared gives, or a view of them.
+// Debug reads the DWARF of the object the first time it is called, and may be nil.
 type Instance struct {
 	Name       string
 	Collection *collection.Collection
 	Types      map[string]ebpf.ProgramType
 	SourceDir  string
 	Variables  []inspect.Variable
+	Debug      func() (*locals.Debug, error)
 }
 
 // Run runs the packet of the scenario from its start program and returns the trace. A run that

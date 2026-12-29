@@ -56,6 +56,7 @@ type Capture struct {
 	mapName  func(emu.Map) string
 	maps     []Map
 	vars     []Variable
+	debug    Debug
 	kernel   *helpers.Kernel
 	points   []uint64 // in order, none twice
 	states   []State  // those of the points the run got to
@@ -65,11 +66,13 @@ type Capture struct {
 
 // NewCapture returns a capture of the state at points. mapName gives the name of a map, for the
 // registers that point to one, maps are the maps whose entries it keeps, vars the variables whose
-// bytes it keeps and kernel the kernel the run goes on in.
+// bytes it keeps, debug gives the debug information of the programs for the variables of their
+// source, and kernel is the kernel the run goes on in.
 func NewCapture(
 	mapName func(emu.Map) string,
 	maps []Map,
 	vars []Variable,
+	debug Debug,
 	kernel *helpers.Kernel,
 	points ...uint64,
 ) *Capture {
@@ -77,6 +80,7 @@ func NewCapture(
 		mapName: mapName,
 		maps:    maps,
 		vars:    vars,
+		debug:   debug,
 		kernel:  kernel,
 		points:  slices.Compact(slices.Sorted(slices.Values(points))),
 	}
@@ -89,7 +93,7 @@ func (c *Capture) Watch(ctx Context) {
 
 func (c *Capture) Insn(m *emu.Machine, _ *emu.Program, _ int) {
 	c.machine = m
-	c.take()
+	c.take(false)
 	c.insns++
 }
 
@@ -101,10 +105,12 @@ func (c *Capture) Event(e any) {
 
 // Finish takes the state at the end of the run, if that is a point.
 func (c *Capture) Finish() {
-	c.take()
+	c.take(true)
 }
 
-func (c *Capture) take() {
+// take keeps the state if the instructions that had run are a point. ended says that the run has
+// ended, which leaves each frame at the instruction it ran last.
+func (c *Capture) take(ended bool) {
 	if c.ctx == nil || c.machine == nil {
 		return
 	}
@@ -112,7 +118,7 @@ func (c *Capture) take() {
 		made, limit := c.machine.TailCalls()
 		s := State{
 			Packet: slices.Clone(c.ctx.Packet()),
-			Frames: frames(c.machine, c.mapName),
+			Frames: frames(c.machine, c.mapName, c.debug, ended),
 			Maps:   make([][]Entry, len(c.maps)),
 			Vars:   make([][]byte, len(c.vars)),
 			Kernel: KernelState{Draws: c.kernel.Draws(), Cookies: c.kernel.Cookies()},

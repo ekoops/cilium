@@ -30,11 +30,13 @@ const (
 	Kernel Part = "kernel"
 	// Run is what the run itself holds: the kernel version, the last redirect, the tail calls.
 	Run Part = "run"
+	// Locals is the parameters and variables of the C source that are in scope in each frame.
+	Locals Part = "ebpf:locals"
 )
 
 // Parts returns the parts that exist, in the order they are listed.
 func Parts() []Part {
-	return []Part{Packet, Registers, Stack, Maps, Globals, Kernel, Run}
+	return []Part{Packet, Registers, Stack, Maps, Globals, Kernel, Run, Locals}
 }
 
 // Change says how an item differs between the two ends of a step.
@@ -70,6 +72,7 @@ type Report struct {
 	Globals   *GlobalsPart   `json:"ebpf:globals,omitempty"`
 	Kernel    *KernelPart    `json:"kernel,omitempty"`
 	Run       *RunPart       `json:"run,omitempty"`
+	Locals    *LocalsPart    `json:"ebpf:locals,omitempty"`
 }
 
 // PacketPart is the bytes of the packet by header, the fields read from the headers and the members
@@ -141,6 +144,9 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 		}
 	}
 
+	localsSpec, wantLocals := find(want, Locals)
+	localsP, changedLocals := localsPart(before, after, localsSpec.Arg)
+
 	packetP, changedPacket := packetPart(packetBefore, packetAfter)
 	regsP, changedRegs := registersPart(before, after, regs.Arg)
 	stackP, changedStack := stackPart(before, after, frame)
@@ -157,6 +163,7 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 			Globals:   changedVars(varDiffs),
 			Kernel:    changedKernel,
 			Run:       changedRun,
+			Locals:    changedLocals,
 		},
 	}
 	if wantPacket {
@@ -173,6 +180,9 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	r.Kernel = kernelP
 	if _, wantRun := find(want, Run); wantRun {
 		r.Run = runP
+	}
+	if wantLocals {
+		r.Locals = localsP
 	}
 	return r, nil
 }

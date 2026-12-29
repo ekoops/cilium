@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"sync"
 
 	"github.com/cilium/ebpf"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/cilium/tools/dptrace/internal/locals"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 )
@@ -24,16 +26,33 @@ type Preparer struct {
 }
 
 // node is what the instances of a scenario share: the maps pinned by name, which are the same map
-// in every instance that has one, and the ids of the endpoints, which are one per instance.
+// in every instance that has one, the ids of the endpoints, which are one per instance, and the
+// DWARF of each object, which the instances made from it read once.
 type node struct {
 	pins      map[string]emu.Map
 	endpoints map[uint64]string // the instance of an endpoint id
+	debug     map[string]func() (*locals.Debug, error)
+}
+
+// debugOf returns the function that reads the DWARF of the object with the name and the bytes. It
+// reads it the first time it is called, which is when a state asks for the variables of a program.
+func (n *node) debugOf(name string, data []byte) func() (*locals.Debug, error) {
+	open, ok := n.debug[name]
+	if !ok {
+		open = sync.OnceValues(func() (*locals.Debug, error) { return locals.Open(data) })
+		n.debug[name] = open
+	}
+	return open
 }
 
 // Prepare loads every instance the way the loader would, with its maps and programs linked.
 func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 	w := &sim.World{Graph: &graph.Graph{}, Decode: newDecoder(sc.Kernel)}
-	n := &node{pins: make(map[string]emu.Map), endpoints: make(map[uint64]string)}
+	n := &node{
+		pins:      make(map[string]emu.Map),
+		endpoints: make(map[uint64]string),
+		debug:     make(map[string]func() (*locals.Debug, error)),
+	}
 	for _, in := range sc.Instances {
 		inst, g, err := p.load(sc, in, n)
 		if err != nil {
@@ -67,14 +86,16 @@ func (p Preparer) load(
 }
 
 // prepared is an object with the config of an instance applied and the rewrites of the loader done.
-// all is the object as it was before the loader dropped what the config cannot reach.
+// all is the object as it was before the loader dropped what the config cannot reach, and object
+// the bytes of its file.
 type prepared struct {
-	all  *ebpf.CollectionSpec
-	spec *ebpf.CollectionSpec
+	all    *ebpf.CollectionSpec
+	spec   *ebpf.CollectionSpec
+	object []byte
 }
 
 func prepare(objects fs.FS, sc *scenario.Scenario, in scenario.Instance) (*prepared, error) {
-	spec, err := loadSpec(objects, in.Object)
+	spec, data, err := loadSpec(objects, in.Object)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +113,7 @@ func prepare(objects fs.FS, sc *scenario.Scenario, in scenario.Instance) (*prepa
 	if err != nil {
 		return nil, fmt.Errorf("preparing object: %w", err)
 	}
-	return &prepared{all: spec, spec: res.Spec}, nil
+	return &prepared{all: spec, spec: res.Spec, object: data}, nil
 }
 
 func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
@@ -139,6 +160,7 @@ func (p *prepared) link(
 		Collection: coll,
 		Types:      types,
 		SourceDir:  buildDir(p.spec, in.Object),
+		Debug:      n.debugOf(in.Object, p.object),
 	}
 	if inst.Variables, err = variables(inst, p.spec, cpu); err != nil {
 		return sim.Instance{}, err

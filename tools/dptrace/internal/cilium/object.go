@@ -11,15 +11,16 @@ import (
 	"github.com/cilium/ebpf"
 )
 
-func loadSpec(objects fs.FS, name string) (*ebpf.CollectionSpec, error) {
+// loadSpec reads the object, and returns what the loader makes of it and the bytes of the file.
+func loadSpec(objects fs.FS, name string) (*ebpf.CollectionSpec, []byte, error) {
 	data, err := fs.ReadFile(objects, name)
 	if err != nil {
-		return nil, fmt.Errorf("reading object: %w", err)
+		return nil, nil, fmt.Errorf("reading object: %w", err)
 	}
 
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("loading object %s: %w", name, err)
+		return nil, nil, fmt.Errorf("loading object %s: %w", name, err)
 	}
-	return spec, nil
+	return spec, data, nil
 }

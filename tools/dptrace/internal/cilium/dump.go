@@ -30,7 +30,7 @@ func ScenarioFromDump(
 	name, object string,
 	dump io.Reader,
 ) (*scenario.Scenario, error) {
-	spec, err := loadSpec(objects, object)
+	spec, _, err := loadSpec(objects, object)
 	if err != nil {
 		return nil, err
 	}

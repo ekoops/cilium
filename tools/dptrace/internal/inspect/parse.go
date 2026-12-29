@@ -12,8 +12,8 @@ import (
 
 // Spec is a part to show, and its argument, which is empty for none: the register of
 // ebpf:registers, the frame of ebpf:stack, the map of ebpf:maps, with the key of one of its entries
-// after a colon, the variable of ebpf:globals or the area of kernel. The maps and the globals also
-// take every, for all of them in full.
+// after a colon, the variable of ebpf:globals or ebpf:locals or the area of kernel. The maps and
+// the globals also take every, for all of them in full.
 type Spec struct {
 	Part Part
 	Arg  string
@@ -30,6 +30,7 @@ var arguments = map[Part]string{
 	Maps:      "<map>[:<key>]|" + every,
 	Globals:   "<name>|" + every,
 	Kernel:    "<area>",
+	Locals:    "<name>",
 }
 
 // Parse reads the list of parts to show: specifiers separated by commas, each a part, and its
@@ -88,13 +89,16 @@ func (p Part) check(arg string) error {
 	case p == Globals && !isVariable(arg):
 		return fmt.Errorf("part %q: %q is not a variable, which is a name or instance/name, "+
 			"or %s for all of them", p, arg, every)
+	case p == Locals && !isVariable(arg):
+		return fmt.Errorf("part %q: %q is not a variable, which is a name or function/name", p, arg)
 	case p == Kernel && arg == "":
 		return fmt.Errorf("part %q: an area is a name, such as cpu", p)
 	}
 	return nil
 }
 
-// isVariable says whether arg is a variable name, with its instance before a slash or without.
+// isVariable says whether arg is a variable name, with its instance or function before a slash or
+// without.
 func isVariable(arg string) bool {
 	i := strings.LastIndex(arg, "/")
 	return arg != "" && i != 0 && i != len(arg)-1

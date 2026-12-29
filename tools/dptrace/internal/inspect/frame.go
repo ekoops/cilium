@@ -14,11 +14,14 @@ import (
 const numRegs = 11
 
 // Frame is a frame of the machine at one point of the run: the function it runs, its registers and
-// its stack.
+// its stack, and the variables of the C source that are in scope in it. When there are none,
+// LocalsNote says why.
 type Frame struct {
-	Func  string
-	Regs  [numRegs]Reg
-	Stack []byte
+	Func       string
+	Regs       [numRegs]Reg
+	Stack      []byte
+	Locals     []Local
+	LocalsNote string
 }
 
 // Reg is a register: its value, and what it points to when it holds the address of something.
@@ -36,8 +39,9 @@ type Target struct {
 }
 
 // frames reads the frames of the machine, from the one of the program the run started with to the
-// one that runs.
-func frames(m *emu.Machine, mapName func(emu.Map) string) []Frame {
+// one that runs. The frames that call are stopped at their call, and so are all of them once the
+// run has ended.
+func frames(m *emu.Machine, mapName func(emu.Map) string, debug Debug, ended bool) []Frame {
 	out := make([]Frame, m.Depth()+1)
 	for depth := range out {
 		f := m.Frame(depth)
@@ -45,6 +49,8 @@ func frames(m *emu.Machine, mapName func(emu.Map) string) []Frame {
 		for i, v := range f.Regs {
 			out[depth].Regs[i] = Reg{Val: v, To: target(m, v, mapName)}
 		}
+		out[depth].Locals, out[depth].LocalsNote = readLocals(
+			m, f, ended || depth < m.Depth(), mapName, debug)
 	}
 	return out
 }

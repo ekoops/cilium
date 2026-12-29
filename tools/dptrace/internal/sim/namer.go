@@ -4,6 +4,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -15,13 +16,15 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
+	"github.com/cilium/cilium/tools/dptrace/internal/locals"
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
 	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
 type programName struct {
-	ref trace.Ref
-	dir string
+	ref   trace.Ref
+	dir   string
+	debug func() (*locals.Debug, error)
 }
 
 // namer tells the recorder the names and the source lines of the programs of a world, and the names
@@ -43,8 +46,9 @@ func newNamer(w *World) *namer {
 	for _, in := range w.Instances {
 		for name, p := range in.Collection.Programs {
 			n.progs[p] = programName{
-				ref: trace.Ref{Instance: in.Name, Program: name},
-				dir: in.SourceDir,
+				ref:   trace.Ref{Instance: in.Name, Program: name},
+				dir:   in.SourceDir,
+				debug: in.Debug,
 			}
 		}
 		for name, m := range in.Collection.Maps {
@@ -65,6 +69,27 @@ func (n *namer) Program(p *emu.Program) (trace.Ref, []source.Line) {
 
 func (n *namer) Map(m emu.Map) string {
 	return n.maps[m]
+}
+
+// Debug gives a capture the debug information of the programs of the world. The DWARF of an object
+// is read when a program of it is first asked for.
+func (n *namer) Debug() inspect.Debug {
+	made := make(map[*emu.Program]*locals.Program)
+	return func(p *emu.Program) (*locals.Program, error) {
+		if lp, ok := made[p]; ok {
+			return lp, nil
+		}
+		open := n.progs[p].debug
+		if open == nil {
+			return nil, errors.New("the object has no debug information")
+		}
+		d, err := open()
+		if err != nil {
+			return nil, err
+		}
+		made[p] = d.Program(p.Instructions())
+		return made[p], nil
+	}
 }
 
 // Fields reads the bytes of a key or a value of the map through the BTF type the object gives it.
