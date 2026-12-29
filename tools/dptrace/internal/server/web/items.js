@@ -39,15 +39,16 @@ export function section(title, items, view, cells) {
 }
 
 // folder is a section of a tab that opens to show its content. Its line has the mark of what the
-// step did to the section, its label, or its name when it has none, and the value, which is the
-// content of a cell. A section with no content is that line alone. The names of the sections that
-// are open are in opened, which each section keeps up to date.
-export function folder(item, value, content, opened) {
+// step did to the section, with the title that titles gives for the change, or the change itself,
+// its label, or its name when it has none, and the value, which is the content of a cell. A section
+// with no content is that line alone. The names of the sections that are open are in opened, which
+// each section keeps up to date.
+export function folder(item, value, content, opened, titles = {}) {
   const head = el(content.length ? "summary" : "div", "head");
   head.dataset.name = item.name;
   head.dataset.change = item.change ?? "";
   const mark = el("span", "mark", marks[item.change] ?? " ");
-  mark.title = item.change ?? "";
+  mark.title = titles[item.change] ?? item.change ?? "";
   const name = el("span", "name", item.label ?? item.name);
   name.title = item.note ?? "";
   const cell = el("span", "value");

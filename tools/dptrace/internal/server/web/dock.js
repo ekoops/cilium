@@ -5,6 +5,7 @@ import {$, el} from "./dom.js";
 import {stateClient} from "./state.js";
 import {globalsTab} from "./tabs/globals.js";
 import {kernelTab} from "./tabs/kernel.js";
+import {localsTab} from "./tabs/locals.js";
 import {mapsTab} from "./tabs/maps.js";
 import {packetTab} from "./tabs/packet.js";
 import {registersTab} from "./tabs/registers.js";
@@ -26,6 +27,7 @@ export function createDock({describe}) {
     globalsTab(redraw),
     kernelTab(),
     runTab(),
+    localsTab(),
   ];
   const scrolls = [];
   let current;

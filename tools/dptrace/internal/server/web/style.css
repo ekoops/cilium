@@ -192,7 +192,7 @@ tr:not(.line) .text { padding-left: 2rem; }
   font-size: 12px;
 }
 #dock.stale :is(#tabpanel, #chips, .badge) { opacity: 0.5; }
-#tabs { display: flex; gap: 0.25rem; margin-right: auto; }
+#tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-right: auto; }
 #tabs [aria-selected="true"] { border-color: var(--accent); background: #ddf4ff; font-weight: 600; }
 .badge:not(:empty) {
   margin-left: 0.4rem;
@@ -215,7 +215,7 @@ tr:not(.line) .text { padding-left: 2rem; }
 #views { display: flex; gap: 0.6rem; }
 #tabpanel { flex: 1; min-height: 0; overflow: auto; padding: 0.25rem 0.5rem; }
 #tabpanel h3 { margin: 0.5rem 0 0.1rem; font-size: 12px; font-weight: normal; color: var(--muted); }
-#tabpanel h3.instance { font-weight: 600; color: var(--fg); }
+#tabpanel :is(h3.instance, h3.frame) { font-weight: 600; color: var(--fg); }
 #tabpanel p { margin: 0; font: 12px/1.5 var(--mono); }
 #tabpanel .summary { font-weight: 600; }
 #tabpanel .error { color: var(--error); }
@@ -242,6 +242,8 @@ tr:not(.line) .text { padding-left: 2rem; }
 .head .mark { width: 2ch; padding: 0 0.25rem; text-align: center; color: var(--muted); }
 .head .name { min-width: var(--name, 0); padding-right: 0.75rem; }
 .head[data-change="changed"] { background: #ddf4ff; }
+.head[data-change="added"] { background: #dafbe1; }
+.head[data-change="removed"] { background: #ffebe9; }
 .head del { color: var(--muted); }
 .head ins { font-weight: 600; text-decoration: none; }
 .folder > :not(summary) { margin-left: 2ch; }
@@ -255,6 +257,8 @@ tr:not(.line) .text { padding-left: 2rem; }
 .items del { color: var(--muted); }
 .items ins { font-weight: 600; text-decoration: none; }
 .items .diff { font-weight: 600; text-decoration: underline; background: #fff8c5; }
+.items .where { color: var(--muted); }
+.items .where.stack { text-decoration: underline dotted; cursor: help; }
 
 #chips {
   display: flex;
