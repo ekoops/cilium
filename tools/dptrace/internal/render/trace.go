@@ -10,6 +10,7 @@ import (
 
 	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
+	"github.com/cilium/cilium/tools/dptrace/internal/source"
 	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
@@ -68,32 +69,45 @@ func Failure(e *trace.Error) string {
 	return s
 }
 
-// widths are those of the columns of a step that line up: the number, and the file and line.
+// widths are those of the columns of a step that line up: the number, the file and line, and the
+// slot of an instruction.
 type widths struct {
 	number   int
 	location int
+	slot     int
 }
 
 func measure(t *trace.Trace) widths {
 	w := widths{number: len(strconv.Itoa(t.StepCount()))}
+	last := -1
 	for _, seg := range t.Segments {
 		for _, s := range seg.Steps {
 			if s.Line != nil {
 				w.location = max(w.location, len(s.Line.String()))
 			}
+			for _, in := range s.Listing {
+				if in.Line != nil {
+					w.location = max(w.location, len(in.Line.String()))
+				}
+				if in.Slot != nil {
+					last = max(last, *in.Slot)
+				}
+			}
 		}
 	}
 	w.location = min(w.location, maxLocationWidth)
+	if last >= 0 {
+		w.slot = len(strconv.Itoa(last))
+	}
 	return w
 }
 
 func writeStep(b *strings.Builder, s trace.Step, w widths) {
 	fmt.Fprintf(b, "%*d", w.number, s.N)
 	switch {
-	case s.Line != nil && s.Line.Text == "":
-		fmt.Fprintf(b, "  %s\n", s.Line)
 	case s.Line != nil:
-		fmt.Fprintf(b, "  %-*s  %s\n", w.location, s.Line, s.Line.Text)
+		b.WriteString("  ")
+		writeLine(b, *s.Line, w)
 	case s.Helper != nil:
 		fmt.Fprintf(b, "    helper %s(%s) = %s\n", s.Helper.Name,
 			strings.Join(s.Helper.Args, ", "), s.Helper.Result)
@@ -105,6 +119,36 @@ func writeStep(b *strings.Builder, s trace.Step, w widths) {
 		fmt.Fprintf(b, "    event %s: %s\n", s.Event.Map, s.Event.Text)
 	case s.Packet != nil:
 		fmt.Fprintf(b, "    packet %s\n", s.Packet.Summary)
+	}
+	writeInsns(b, s.Listing, w)
+}
+
+// writeLine writes where a line is and what it says, in the columns of the steps.
+func writeLine(b *strings.Builder, l source.Line, w widths) {
+	if l.Text == "" {
+		fmt.Fprintf(b, "%s\n", l)
+		return
+	}
+	fmt.Fprintf(b, "%-*s  %s\n", w.location, l, l.Text)
+}
+
+// writeInsns writes the instructions of a step under it, one to a line. One of another line than
+// the instruction before it has that line before it, in the column of the place of a step.
+func writeInsns(b *strings.Builder, insns []trace.Insn, w widths) {
+	for _, in := range insns {
+		if in.Line != nil {
+			fmt.Fprintf(b, "%*s", w.number+2, "")
+			writeLine(b, *in.Line, w)
+		}
+
+		fmt.Fprintf(b, "%*s", w.number+4, "")
+		switch {
+		case in.Slot != nil:
+			fmt.Fprintf(b, "%*d  ", w.slot, *in.Slot)
+		case w.slot > 0:
+			fmt.Fprintf(b, "%*s", w.slot+2, "")
+		}
+		b.WriteString(in.Text + "\n")
 	}
 }
 

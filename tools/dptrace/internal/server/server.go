@@ -27,7 +27,7 @@ import (
 
 const (
 	maxBody  = 4 << 20 // bytes of a scenario
-	maxInsns = 100_000 // instructions of a run, which is a few MB of trace
+	maxInsns = 100_000 // instructions of a run, which is about 10 MB of trace
 
 	plainText = "text/plain; charset=utf-8"
 	jsonType  = "application/json"

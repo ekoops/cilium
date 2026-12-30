@@ -14,6 +14,7 @@ import (
 
 	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
+	"github.com/cilium/cilium/tools/dptrace/internal/disasm"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
 	"github.com/cilium/cilium/tools/dptrace/internal/locals"
@@ -25,6 +26,7 @@ type programName struct {
 	ref   trace.Ref
 	dir   string
 	debug func() (*locals.Debug, error)
+	names *disasm.Names
 }
 
 // namer tells the recorder the names and the source lines of the programs of a world, and the names
@@ -44,11 +46,13 @@ func newNamer(w *World) *namer {
 		specs: make(map[emu.Map]*ebpf.MapSpec),
 	}
 	for _, in := range w.Instances {
+		names := disasm.NewNames(helperName, in.Collection.Variables)
 		for name, p := range in.Collection.Programs {
 			n.progs[p] = programName{
 				ref:   trace.Ref{Instance: in.Name, Program: name},
 				dir:   in.SourceDir,
 				debug: in.Debug,
+				names: names,
 			}
 		}
 		for name, m := range in.Collection.Maps {
@@ -70,11 +74,14 @@ func (n *namer) Program(p *emu.Program) (trace.Ref, trace.Code) {
 		Lines: source.Lines(insns, info.dir),
 		Rows:  source.NewRows(insns, info.dir),
 	}
+	list := &listing{insns: insns, names: info.names}
 	if info.debug != nil {
 		if d, err := info.debug(); err == nil {
-			code.Scopes = newScopes(d.Program(insns), code.Rows, info.dir)
+			list.prog = d.Program(insns)
+			code.Scopes = newScopes(list.prog, code.Rows, info.dir)
 		}
 	}
+	code.Disasm = list
 	return info.ref, code
 }
 

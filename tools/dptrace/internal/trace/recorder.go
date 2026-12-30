@@ -56,6 +56,8 @@ type Recorder struct {
 	open     *location    // the line step that has not ended yet
 	cur      *emu.Program // the program the next step belongs to, nil after a tail call
 	walk     walk
+	ran      []int       // the instructions that ran in the segment, by index
+	base     uint64      // how many instructions had run when the segment began
 	last     source.Line // the last line recorded in the segment
 	replaced bool        // the next helper call repeats what a map access or an event said
 	read     map[state.Area]bool
@@ -135,16 +137,17 @@ func (r *Recorder) Insn(m *emu.Machine, p *emu.Program, index int) {
 	if r.failure != nil {
 		return
 	}
+	start := r.insns - 1
 	if p != r.cur {
-		r.enter(p)
+		r.enter(p, start)
 	}
+	r.ran = append(r.ran, index)
 
 	at, ok := r.walk.at(index, m.Depth())
 	if !ok {
 		return
 	}
 	r.last = at.line
-	start := r.insns - 1
 	r.checkPacket(start)
 	first := at.withLine(at.shown)
 	r.endLine(start, first)
@@ -182,7 +185,13 @@ func (r *Recorder) endLine(end uint64, shown int) {
 	}
 	step := &r.segments[r.open.segment].Steps[r.open.step]
 	step.Insns.End, step.Shown.End = end, shown
+	step.Listing = r.list(step.Insns, *step.Line)
 	r.open = nil
+}
+
+// list writes the instructions of span, which ran in the segment, as the step of line lists them.
+func (r *Recorder) list(span Span, line source.Line) []Insn {
+	return r.progs[r.cur].code.list(r.ran[span.Start-r.base:span.End-r.base], line)
 }
 
 // call is the span of the call instruction that is running. It is right for the helpers that run no
@@ -212,9 +221,11 @@ func (r *Recorder) Event(e any) {
 	}
 }
 
-func (r *Recorder) enter(p *emu.Program) {
+// enter starts the segment of p. start is how many instructions had run before its first.
+func (r *Recorder) enter(p *emu.Program, start uint64) {
 	info := r.program(p)
 	r.cur, r.last, r.walk = p, source.Line{}, walk{code: info.code}
+	r.ran, r.base = r.ran[:0], start
 	r.segments = append(r.segments, Segment{Ref: info.ref})
 }
 
@@ -269,10 +280,12 @@ func (r *Recorder) tailCall(e emu.TailCall) {
 	r.checkPacket(call.Start)
 	tc := &TailCall{Map: r.mapName(e.Map), Slot: e.Slot}
 	var stop error
+	var listing []Insn
 	switch {
 	case e.Target != nil:
 		target := r.program(e.Target).ref
 		tc.Target = &target
+		listing = r.list(call, source.Line{})
 	case errors.Is(e.Err, emu.ErrEmptySlot):
 		tc.Failed = e.Err.Error()
 		if stop = r.namer.Unlinked(e.Map, e.Slot); stop != nil {
@@ -281,7 +294,7 @@ func (r *Recorder) tailCall(e emu.TailCall) {
 	default:
 		tc.Failed = e.Err.Error()
 	}
-	r.add(Step{TailCall: tc, Insns: call})
+	r.add(Step{TailCall: tc, Insns: call, Listing: listing})
 
 	if e.Target != nil {
 		r.endLine(call.Start, 0)

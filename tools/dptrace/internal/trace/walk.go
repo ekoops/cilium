@@ -9,11 +9,12 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
 )
 
-// Code is what the recorder reads of the lines and the debug information of a program.
+// Code is what the recorder reads of the lines, the debug information and the text of a program.
 type Code struct {
 	Lines  []source.Line // of each instruction, as the object gives them
 	Rows   source.Rows
 	Scopes Scopes // nil when the object has no debug information
+	Disasm Disasm // nil when the steps list no instructions
 }
 
 // Scopes says what the debug information of a program shows at a stop at an instruction.

@@ -3,12 +3,14 @@
 
 import {$, el, exact, request} from "./dom.js";
 import {createDock} from "./dock.js";
+import {insnList, slotWidth} from "./insns.js";
 
 const checkDelayMs = 400;
 
 let trace;
 let selectedProgram;
 let selectedStep;
+let slotCol;
 let executedLines;
 let listedFile;
 let wantedLine;
@@ -191,6 +193,7 @@ function show(t, text) {
     seg.steps ??= [];
     for (const s of seg.steps) if (s.line) executedLines.add(loc(s.line));
   }
+  slotCol = slotWidth(t);
   const steps = t.segments.reduce((n, seg) => n + seg.steps.length, 0);
 
   const counts = `${count(t.segments.length, "program")}, ${count(steps, "step")}`;
@@ -299,8 +302,10 @@ function pick(step) {
 
 function row(step) {
   const [kind, place, text] = describe(step);
+  const cell = el("td", "text", text);
+  if (step.insns) cell.append(insnList(step.insns, slotCol));
   const tr = el("tr", kind);
-  tr.append(el("td", "num", String(step.n)), el("td", "loc", place), el("td", "text", text));
+  tr.append(el("td", "num", String(step.n)), el("td", "loc", place), cell);
   return tr;
 }
 

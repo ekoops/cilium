@@ -169,6 +169,8 @@ td { padding: 0 0.5rem; vertical-align: top; }
 #rows tr:hover { background: var(--panel); }
 #detail tr[aria-current="true"] { background: #fff8c5; }
 
+.insns { color: var(--muted); }
+
 tr:not(.line) .text { padding-left: 2rem; }
 .helper .text { color: #8250df; }
 .map .text { color: #0550ae; }

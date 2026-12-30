@@ -42,6 +42,15 @@ func (d *Debug) Program(insns asm.Instructions) *Program {
 	return p
 }
 
+// Slot returns where llvm-objdump puts instruction index: its offset in its section, in units of 8
+// bytes. It returns false when the object has no code for the instruction.
+func (p *Program) Slot(index int) (int, bool) {
+	if index < 0 || index >= len(p.addrs) || !p.ok[index] {
+		return 0, false
+	}
+	return int(p.addrs[index]&(1<<sectionShift-1)) / asm.InstructionSize, true
+}
+
 // frameSizes returns the size of the stack of the function that each instruction of a program is
 // in: the distance from the lowest address that the function uses to the frame pointer, rounded up
 // to 8. The object does not say it. LLVM counts the stack objects of a function from the bottom of
