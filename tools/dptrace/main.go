@@ -43,7 +43,8 @@ func newRootCmd() *cobra.Command {
 		Short:        "Shows what Cilium's datapath programs do under a given configuration",
 		SilenceUsage: true,
 	}
-	root.PersistentFlags().StringVar(&bpfDir, "bpf", "bpf", "directory of the compiled objects")
+	root.PersistentFlags().StringVar(&bpfDir, "bpf", "bpf",
+		"directory of the compiled objects, and of the sources they were built from")
 
 	root.AddCommand(graphCmd(&bpfDir), checkCmd(&bpfDir), importCmd(&bpfDir), bpftestCmd(&bpfDir),
 		runCmd(&bpfDir), serveCmd(&bpfDir))
@@ -119,11 +120,12 @@ func runCmd(bpfDir *string) *cobra.Command {
 			defer closeObjects()
 
 			prep := cilium.Preparer{Objects: objects}
+			opts := sim.Options{Sources: objects}
 			if cmd.Flags().Changed("step") {
-				return printStep(cmd, format, prep, sc, step, parts)
+				return printStep(cmd, format, prep, sc, opts, step, parts)
 			}
 
-			tr, err := sim.Run(cmd.Context(), prep, sc, sim.Options{})
+			tr, err := sim.Run(cmd.Context(), prep, sc, opts)
 			if err != nil {
 				return err
 			}
@@ -165,10 +167,11 @@ func printStep(
 	format string,
 	prep sim.Preparer,
 	sc *scenario.Scenario,
+	opts sim.Options,
 	n int,
 	parts []inspect.Spec,
 ) error {
-	tr, report, err := sim.Inspect(cmd.Context(), prep, sc, sim.Options{}, n, parts)
+	tr, report, err := sim.Inspect(cmd.Context(), prep, sc, opts, n, parts)
 	if tr == nil {
 		return err
 	}

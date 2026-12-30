@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 
 	"github.com/cilium/ebpf"
@@ -38,10 +39,13 @@ type Preparer interface {
 	Graph(sc *scenario.Scenario) (*graph.Graph, error)
 }
 
-// Options limit a run. MaxInsns is the number of instructions it may execute, and zero is the
-// default of the emulator.
+// Options set a run. MaxInsns is the number of instructions it may execute, and zero is the default
+// of the emulator. Sources holds the source files of the objects, under the names their line
+// records give: the text of a call step that an object has no record for is read from there. It may
+// be nil.
 type Options struct {
 	MaxInsns uint64
+	Sources  fs.FS
 }
 
 // World is the instances of a scenario, loaded. Graph is what check needs to judge their helpers.
@@ -77,7 +81,7 @@ func Run(
 		return nil, err
 	}
 
-	rec := trace.NewRecorder(newNamer(l.world), l.world.Decode)
+	rec := trace.NewRecorder(newNamer(l.world, opts.Sources), l.world.Decode)
 	verdict, err := l.run(ctx, rec, func(c inspect.Context) { rec.Watch(c.Packet) }, opts)
 	if err != nil && !isFault(err) {
 		return nil, err

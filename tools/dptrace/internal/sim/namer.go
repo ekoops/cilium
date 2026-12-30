@@ -6,6 +6,7 @@ package sim
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -27,6 +28,7 @@ type programName struct {
 	dir   string
 	debug func() (*locals.Debug, error)
 	names *disasm.Names
+	tree  *source.Tree // nil when the run reads no source files
 }
 
 // namer tells the recorder the names and the source lines of the programs of a world, and the names
@@ -38,7 +40,9 @@ type namer struct {
 	specs map[emu.Map]*ebpf.MapSpec
 }
 
-func newNamer(w *World) *namer {
+// newNamer returns the namer of a world. The text of the lines its objects have no record of comes
+// from the files in sources, which may be nil.
+func newNamer(w *World, sources fs.FS) *namer {
 	n := &namer{
 		world: w,
 		progs: make(map[*emu.Program]programName),
@@ -47,12 +51,14 @@ func newNamer(w *World) *namer {
 	}
 	for _, in := range w.Instances {
 		names := disasm.NewNames(helperName, in.Collection.Variables)
+		tree := sourceTree(in, sources)
 		for name, p := range in.Collection.Programs {
 			n.progs[p] = programName{
 				ref:   trace.Ref{Instance: in.Name, Program: name},
 				dir:   in.SourceDir,
 				debug: in.Debug,
 				names: names,
+				tree:  tree,
 			}
 		}
 		for name, m := range in.Collection.Maps {
@@ -61,6 +67,21 @@ func newNamer(w *World) *namer {
 		}
 	}
 	return n
+}
+
+// sourceTree returns the tree of the files in sources for the instance, judged by the line records
+// of all its programs. It is nil when there are no sources.
+func sourceTree(in Instance, sources fs.FS) *source.Tree {
+	if sources == nil {
+		return nil
+	}
+
+	var programs []source.Rows
+	for _, name := range slices.Sorted(maps.Keys(in.Collection.Programs)) {
+		insns := in.Collection.Programs[name].Instructions()
+		programs = append(programs, source.NewRows(insns, in.SourceDir))
+	}
+	return source.NewTree(sources, programs...)
 }
 
 func (n *namer) Program(p *emu.Program) (trace.Ref, trace.Code) {
@@ -78,7 +99,7 @@ func (n *namer) Program(p *emu.Program) (trace.Ref, trace.Code) {
 	if info.debug != nil {
 		if d, err := info.debug(); err == nil {
 			list.prog = d.Program(insns)
-			code.Scopes = newScopes(list.prog, code.Rows, info.dir)
+			code.Scopes = newScopes(list.prog, code.Rows, info.dir, info.tree)
 		}
 	}
 	code.Disasm = list

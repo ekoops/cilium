@@ -162,7 +162,8 @@ func (s *Server) serveRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tr, err := sim.Run(r.Context(), s.prep, sc, sim.Options{MaxInsns: maxInsns})
+	opts := sim.Options{MaxInsns: maxInsns, Sources: s.sources}
+	tr, err := sim.Run(r.Context(), s.prep, sc, opts)
 	if err != nil {
 		badRequest(w, err)
 		return
@@ -189,7 +190,7 @@ func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	opts := sim.Options{MaxInsns: maxInsns}
+	opts := sim.Options{MaxInsns: maxInsns, Sources: s.sources}
 	_, report, err := sim.Inspect(r.Context(), s.prep, sc, opts, step, parts)
 	if err != nil {
 		badRequest(w, err)
