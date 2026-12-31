@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-// Package profile says which kernel releases allow which BPF helpers in which program types.
+// Package profile says which kernel releases allow which BPF helpers in which program types, and
+// how a program may access the members of its context.
 package profile
 
 import (
