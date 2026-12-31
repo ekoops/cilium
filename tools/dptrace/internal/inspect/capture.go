@@ -6,34 +6,30 @@ package inspect
 import (
 	"cmp"
 	"fmt"
-	"iter"
 	"slices"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 )
 
-// Context is what a capture reads of the context a program runs with: its packet, the members that
-// hold a value as their name and their value in text, zero being "0", and the text of one member.
+// Context is what a capture reads of the context a program runs with: its packet and the text of
+// one member, zero being "0".
 type Context interface {
 	Packet() []byte
-	Members() iter.Seq2[string, string]
 	Text(name string) (string, bool)
 }
 
-// State is the state of a run at one point. The members have no Change. Frames go from the program
-// the run started with to the one that runs. Ctx has the members of the context the capture was
-// given, Maps the entries of each map it was given, in its order, and Vars the bytes of each
-// variable.
+// State is the state of a run at one point. Frames go from the program the run started with to the
+// one that runs. Ctx has the members of the context the capture was given, with no Change, Maps the
+// entries of each map it was given, in its order, and Vars the bytes of each variable.
 type State struct {
-	Packet  []byte
-	Members []Item
-	Ctx     []Item
-	Frames  []Frame
-	Maps    [][]Entry
-	Vars    [][]byte
-	Kernel  KernelState
-	Run     RunState
+	Packet []byte
+	Ctx    []Item
+	Frames []Frame
+	Maps   [][]Entry
+	Vars   [][]byte
+	Kernel KernelState
+	Run    RunState
 }
 
 // KernelState is what a run changes of the kernel areas: the random numbers drawn and the socket
@@ -151,9 +147,6 @@ func (c *Capture) read(ended bool, shown int) State {
 	}
 	for i, v := range c.vars {
 		s.Vars[i] = v.read()
-	}
-	for name, value := range c.ctx.Members() {
-		s.Members = append(s.Members, Item{Name: name, Value: value})
 	}
 	for _, name := range c.members {
 		if text, ok := c.ctx.Text(name); ok {

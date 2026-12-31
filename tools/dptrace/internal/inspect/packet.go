@@ -11,14 +11,13 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/packet"
 )
 
-// packetPart compares the packet and the context members of two states. It returns the part and the
-// names of what changed in it.
+// packetPart compares the packet of two states. It returns the part and the names of what changed
+// in it.
 func packetPart(before, after State) (*PacketPart, []string) {
 	hb, ha := packet.Headers(before.Packet), packet.Headers(after.Packet)
 	p := &PacketPart{
-		Bytes:   merge(headerBytes(hb), headerBytes(ha)),
-		Fields:  merge(headerFields(hb), headerFields(ha)),
-		Members: idleHidden(merge(before.Members, after.Members), "0"),
+		Bytes:  merge(headerBytes(hb), headerBytes(ha)),
+		Fields: merge(headerFields(hb), headerFields(ha)),
 	}
 	return p, p.changes()
 }
@@ -51,9 +50,8 @@ func idleHidden(items []Item, zero string) []Item {
 	})
 }
 
-// changes names what changed: a header that was added or removed by its name, a header whose bytes
-// changed by the fields that changed, or by its name when no field shows it, and a member by its
-// name.
+// changes names what changed: a header that was added or removed by its name, and a header whose
+// bytes changed by the fields that changed, or by its name when no field shows it.
 func (p *PacketPart) changes() []string {
 	names := []string{}
 	for _, h := range p.Bytes {
@@ -67,11 +65,6 @@ func (p *PacketPart) changes() []string {
 			names = append(names, fields...)
 		default:
 			names = append(names, h.Name)
-		}
-	}
-	for _, m := range p.Members {
-		if m.Change != "" {
-			names = append(names, m.Name)
 		}
 	}
 	return names

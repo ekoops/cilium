@@ -5,7 +5,6 @@ package progtype
 
 import (
 	"fmt"
-	"iter"
 	"strconv"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
@@ -31,9 +30,9 @@ const (
 )
 
 var xdpFields = []field{
-	{name: "data", off: xdpOffData, size: 4, show: hidden},
-	{name: "data_end", off: xdpOffDataEnd, size: 4, show: hidden},
-	{name: "data_meta", off: xdpOffDataMeta, size: 4, show: hidden},
+	{name: "data", off: xdpOffData, size: 4, show: hex},
+	{name: "data_end", off: xdpOffDataEnd, size: 4, show: hex},
+	{name: "data_meta", off: xdpOffDataMeta, size: 4, show: hex},
 	{name: "ingress_ifindex", off: xdpOffIngress, size: 4},
 	{name: "rx_queue_index", off: xdpOffRxQueue, size: 4},
 	{name: "egress_ifindex", off: xdpOffEgress, size: 4},
@@ -87,16 +86,6 @@ func (x *XDPMD) Packet() []byte {
 // Len is xdp_get_buff_len: the packet has no fragments.
 func (x *XDPMD) Len() int {
 	return x.end - x.data
-}
-
-// Members gives the members of struct xdp_md that hold a number, as their name and their value in
-// text, without the pointers.
-func (x *XDPMD) Members() iter.Seq2[string, string] {
-	return func(yield func(string, string) bool) {
-		if yield("ingress_ifindex", strconv.FormatUint(uint64(x.ingress), 10)) {
-			yield("rx_queue_index", strconv.Itoa(xdpRxQueueIndex))
-		}
-	}
 }
 
 // Text gives a member of struct xdp_md as text, and whether a program can read it: a pointer is its

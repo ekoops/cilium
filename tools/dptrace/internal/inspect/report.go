@@ -8,9 +8,6 @@ package inspect
 
 import "github.com/cilium/cilium/tools/dptrace/internal/trace"
 
-// Version is the version of the JSON schema of Report.
-const Version = 1
-
 // Part names a part of the state.
 type Part string
 
@@ -18,7 +15,7 @@ type Part string
 const (
 	// Ctx is the members of the context that the programs of the run touch.
 	Ctx Part = "ebpf:ctx"
-	// Packet is the packet, by header and by field, and the members of its context.
+	// Packet is the packet, by header and by field.
 	Packet Part = "packet"
 	// Registers is the registers of the frame that runs.
 	Registers Part = "ebpf:registers"
@@ -62,7 +59,6 @@ type Item struct {
 // Report says what a step changed in every part, and holds the parts asked for as they are after
 // the step, with their changes marked.
 type Report struct {
-	Version int               `json:"version"`
 	Step    trace.Located     `json:"step"`
 	Error   *trace.Error      `json:"error,omitempty"` // set when the run stopped early
 	Changed map[Part][]string `json:"changed"`         // the names of the items each part changed
@@ -78,12 +74,10 @@ type Report struct {
 	Locals    *LocalsPart    `json:"ebpf:locals,omitempty"`
 }
 
-// PacketPart is the bytes of the packet by header, the fields read from the headers and the members
-// of the context that have a value. A member that is zero is left out unless the step changed it.
+// PacketPart is the bytes of the packet by header and the fields read from the headers.
 type PacketPart struct {
-	Bytes   []Item `json:"bytes"`
-	Fields  []Item `json:"fields"`
-	Members []Item `json:"members"`
+	Bytes  []Item `json:"bytes"`
+	Fields []Item `json:"fields"`
 }
 
 // Points are the moments of the run whose state a report of the step needs.
@@ -161,9 +155,8 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	stackP, changedStack := stackPart(before, after, frame)
 	runP, changedRun := runPart(c.kernel.State(), before.Run, after.Run)
 	r := &Report{
-		Version: Version,
-		Step:    l,
-		Error:   runErr,
+		Step:  l,
+		Error: runErr,
 		Changed: map[Part][]string{
 			Packet:    changedPacket,
 			Ctx:       changedCtx,

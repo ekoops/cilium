@@ -17,7 +17,6 @@ export function packetTab() {
       return [
         summary(countText(report.changed.packet.length)),
         section("fields", part.fields, view),
-        section("members", part.members, view),
         section("bytes", part.bytes, view, bytes),
       ];
     },

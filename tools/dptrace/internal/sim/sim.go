@@ -89,7 +89,6 @@ func Run(
 
 	rec.Finish()
 	tr := &trace.Trace{
-		Version:     trace.Version,
 		Packet:      &trace.Packet{Summary: packet.Summary(l.data)},
 		Segments:    rec.Segments(),
 		Assumptions: assumptions(sc.Kernel, arrival(l.typ, sc.Ctx), rec.Read()),

@@ -8,7 +8,6 @@ package progtype
 import (
 	"encoding/binary"
 	"fmt"
-	"iter"
 	"math/bits"
 	"strconv"
 	"strings"
@@ -46,7 +45,7 @@ type field struct {
 	array bool   // an access of any size inside it is fine
 	keep  int    // the low bytes of a write that the kernel stores, when it stores fewer than 4
 	drop  uint64 // a write of this value or more is not stored; zero means any is
-	show  format // how Members gives it
+	show  format // how Text gives it
 }
 
 // format is how a member reads as text.
@@ -56,7 +55,6 @@ const (
 	decimal format = iota
 	hex
 	etherType // a 16-bit Ethernet type in network byte order, as the context holds it
-	hidden    // a pointer: Text gives it in hex, Members leaves it to the packet
 )
 
 var skbFields = []field{
@@ -75,14 +73,14 @@ var skbFields = []field{
 	{name: "cb", off: 48, size: 20, write: true, array: true, show: hex},
 	{name: "hash", off: 68, size: 4, show: hex},
 	{name: "tc_classid", off: 72, size: 4, write: true, keep: 2, show: hex},
-	{name: "data", off: offData, size: 4, exact: 4, show: hidden},
-	{name: "data_end", off: offDataEnd, size: 4, exact: 4, show: hidden},
+	{name: "data", off: offData, size: 4, exact: 4, show: hex},
+	{name: "data_end", off: offDataEnd, size: 4, exact: 4, show: hex},
 	{name: "napi_id", off: 84, size: 4},
-	{name: "data_meta", off: offDataMeta, size: 4, exact: 4, show: hidden},
+	{name: "data_meta", off: offDataMeta, size: 4, exact: 4, show: hex},
 	{name: "tstamp", off: 152, size: 8, write: true, exact: 8},
 	{name: "wire_len", off: 160, size: 4},
 	{name: "gso_segs", off: 164, size: 4},
-	{name: "sk", off: 168, size: 8, exact: 8, show: hidden},
+	{name: "sk", off: 168, size: 8, exact: 8, show: hex},
 	{name: "gso_size", off: 176, size: 4},
 	{name: "tstamp_type", off: 180, size: 1, exact: 1},
 	{name: "hwtstamp", off: 184, size: 8, exact: 8},
@@ -173,31 +171,6 @@ func (s *SKBuff) Get(name string) (uint64, bool) {
 	return v, err == nil
 }
 
-// Members gives the members that hold a number and have a value, in the order of struct __sk_buff,
-// as their name and their value in text. An array gives its elements, such as cb[2]. The pointers
-// are left out. Zero is "0" in every format.
-func (s *SKBuff) Members() iter.Seq2[string, string] {
-	return func(yield func(string, string) bool) {
-		for i := range skbFields {
-			f := &skbFields[i]
-			if f.show == hidden {
-				continue
-			}
-
-			step := f.size
-			if f.array {
-				step = 4
-			}
-			for off := f.off; off < f.off+f.size; off += step {
-				name := f.element(off)
-				if v, ok := s.Get(name); ok && !yield(name, f.text(v)) {
-					return
-				}
-			}
-		}
-	}
-}
-
 // Text gives a member that holds a number, such as cb[2], as text, and whether it has a value. A
 // pointer is its address in hex. Zero is "0" in every format.
 func (s *SKBuff) Text(name string) (string, bool) {
@@ -213,7 +186,7 @@ func (f *field) text(v uint64) string {
 	switch {
 	case v == 0:
 		return "0"
-	case f.show == hex || f.show == hidden:
+	case f.show == hex:
 		return "0x" + strconv.FormatUint(v, 16)
 	case f.show == etherType:
 		return fmt.Sprintf("0x%04x", bits.ReverseBytes16(uint16(v)))

@@ -3,6 +3,7 @@
 
 import {$, el} from "./dom.js";
 import {stateClient} from "./state.js";
+import {ctxTab} from "./tabs/ctx.js";
 import {globalsTab} from "./tabs/globals.js";
 import {kernelTab} from "./tabs/kernel.js";
 import {localsTab} from "./tabs/locals.js";
@@ -20,6 +21,7 @@ export function createDock({describe}) {
   const client = stateClient();
   const redraw = () => report && paint();
   const tabs = [
+    ctxTab(),
     packetTab(),
     registersTab(),
     stackTab(() => load()),

@@ -33,7 +33,6 @@ func State(t *trace.Trace, r *inspect.Report) string {
 	if p := r.Packet; p != nil {
 		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Packet, changeCount(len(r.Changed[inspect.Packet])))
 		writeItems(&b, "fields", p.Fields)
-		writeItems(&b, "members", p.Members)
 		writeBytes(&b, p.Bytes)
 	}
 	if p := r.Registers; p != nil {

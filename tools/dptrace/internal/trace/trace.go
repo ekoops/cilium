@@ -12,11 +12,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
 )
 
-// Version is the version of the JSON schema.
-const Version = 1
-
 type Trace struct {
-	Version     int       `json:"version"`
 	Packet      *Packet   `json:"packet,omitempty"` // as it arrives
 	Verdict     *Verdict  `json:"verdict,omitempty"`
 	Segments    []Segment `json:"segments"`
