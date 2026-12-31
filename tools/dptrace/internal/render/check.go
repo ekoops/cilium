@@ -32,6 +32,10 @@ func writeInstance(b *strings.Builder, in check.Instance, version string) {
 	title := fmt.Sprintf("%s be unavailable on %s:", unavailable, version)
 	writeUses(b, title, in.Unavailable, check.Use.Availability)
 
+	members := count(len(in.UnavailableMembers), "context member may", "context members may")
+	title = fmt.Sprintf("%s be unavailable on %s:", members, version)
+	writeMembers(b, title, in.UnavailableMembers)
+
 	writeNotChecked(b, in.NotChecked, version)
 }
 
@@ -72,7 +76,23 @@ func writeUses(b *strings.Builder, title string, uses []check.Use, detail func(c
 		if detail != nil {
 			fmt.Fprintf(tw, "%s\t", detail(u))
 		}
-		fmt.Fprintf(tw, "%s\n", where(u))
+		fmt.Fprintf(tw, "%s\n", where(u.Calls, "call", "calls", u.First))
+	}
+	tw.Flush()
+}
+
+// writeMembers lists one member and access per line: the member, whether it is read or written,
+// what the release allows, and where it is accessed. A list with no member is left out.
+func writeMembers(b *strings.Builder, title string, uses []check.MemberUse) {
+	if len(uses) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "  %s\n", title)
+
+	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+	for _, u := range uses {
+		fmt.Fprintf(tw, "    %s\t%s\t%s\t", u.Member, u.Access, u.Availability())
+		fmt.Fprintf(tw, "%s\n", where(u.Accesses, "access", "accesses", u.First))
 	}
 	tw.Flush()
 }
@@ -102,15 +122,15 @@ func areas(u check.Use) string {
 	return strings.Join(names, ", ")
 }
 
-func where(u check.Use) string {
-	site := u.First.Program
-	if u.First.At != nil {
-		site += " at " + u.First.At.String()
+func where(n int, one, many string, first check.Site) string {
+	site := first.Program
+	if first.At != nil {
+		site += " at " + first.At.String()
 	}
-	if u.Calls == 1 {
-		return "1 call, in " + site
+	if n == 1 {
+		return count(n, one, many) + ", in " + site
 	}
-	return fmt.Sprintf("%d calls, first in %s", u.Calls, site)
+	return count(n, one, many) + ", first in " + site
 }
 
 func count(n int, one, many string) string {

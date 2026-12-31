@@ -34,7 +34,7 @@ func deviceLabel(k *state.Kernel, ifindex uint32) string {
 }
 
 // warnings lists what the report says could go wrong: state the programs read that the scenario
-// does not give, and helpers the kernel may not have.
+// does not give, and helpers and members of the context the kernel may not have.
 func warnings(r *check.Report) []string {
 	var out []string
 	for _, n := range r.Kernel.Needs {
@@ -46,6 +46,11 @@ func warnings(r *check.Report) []string {
 	for _, in := range r.Instances {
 		for _, u := range in.Unavailable {
 			out = append(out, fmt.Sprintf("%s: %s may be unavailable on %s (%s)", in.Name, u.Helper,
+				r.Kernel.Version, u.Availability()))
+		}
+		for _, u := range in.UnavailableMembers {
+			what := fmt.Sprintf("context member %s (%s)", u.Member, u.Access)
+			out = append(out, fmt.Sprintf("%s: %s may be unavailable on %s (%s)", in.Name, what,
 				r.Kernel.Version, u.Availability()))
 		}
 	}

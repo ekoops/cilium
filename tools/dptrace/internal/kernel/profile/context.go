@@ -25,11 +25,12 @@ const (
 	Array
 )
 
-// Member is a member of the context of a program, with the first release that lets a program read
-// it and the first that lets it write it. The zero version means no release does.
+// Member is a member of the context of a program, with its offset in the struct, which is the same
+// at every release, the first release that lets a program read it and the first that lets it write
+// it. The zero version means no release does.
 type Member struct {
 	Name        string
-	Size        int
+	Off, Size   int
 	Access      Access
 	Read, Write state.Version
 }
@@ -63,6 +64,28 @@ func contextMembers(pt ebpf.ProgramType) []Member {
 	return nil
 }
 
+// ContextAccess judges an access to the context of programs of the type: a load of size bytes at
+// the offset off, or a store when write is set. It returns the member that holds off and the first
+// release that lets a program make the access, where the zero version means no release does. The
+// member is empty when none holds off. known is false for a type the table does not cover.
+func ContextAccess(
+	pt ebpf.ProgramType,
+	off, size int,
+	write bool,
+) (member string, since state.Version, known bool) {
+	members := contextMembers(pt)
+	if members == nil {
+		return "", state.Version{}, false
+	}
+
+	for _, m := range members {
+		if off >= m.Off && off < m.Off+m.Size {
+			return m.Name, m.AllowedSince(write, off-m.Off, size), true
+		}
+	}
+	return "", state.Version{}, true
+}
+
 // Allows says whether a program may, on the release, read the member, or write it when write is
 // set, with an access of size bytes at the offset rel in the member. A member starts at a multiple
 // of the size of its widest access, so rel is aligned to size exactly when the offset in the
@@ -92,6 +115,25 @@ func (m Member) Allows(release state.Version, write bool, rel, size int) bool {
 		return rel%size == 0
 	}
 	return release.Compare(narrowAtStart) >= 0 && rel == 0
+}
+
+// AllowedSince returns the first release that lets a program make the access that Allows judges.
+// The zero version means no release does.
+func (m Member) AllowedSince(write bool, rel, size int) state.Version {
+	first := m.Read
+	if write {
+		first = m.Write
+	}
+
+	// Allows changes its answer only at these releases, and only from no to yes.
+	changes := []state.Version{first, arrayAnySize, narrowAtStart, narrowAnywhere}
+	slices.SortFunc(changes, state.Version.Compare)
+	for _, release := range changes {
+		if m.Allows(release, write, rel, size) {
+			return release
+		}
+	}
+	return state.Version{}
 }
 
 // TestRunMember is a member of the context that the caller of a test run may set, with the first

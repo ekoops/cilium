@@ -104,6 +104,12 @@ function chip(name, calls, className = "") {
 }
 
 const availability = (u) => (u.since ? `since ${u.since}` : "not allowed");
+const helperRows = {
+  titles: ["helper", "calls", "first call"], name: (u) => u.helper, count: (u) => u.calls,
+};
+const memberRows = {
+  titles: ["member", "accesses", "first access"], name: (u) => u.member, count: (u) => u.accesses,
+};
 
 function instanceSection(inst, version) {
   const lists = [
@@ -111,27 +117,30 @@ function instanceSection(inst, version) {
     ["Reads no kernel state", inst.readsNone, false, []],
     [`May be unavailable on ${version}`, inst.unavailable, true,
       [["program type", (u) => u.type], ["availability", availability, "flag"]]],
+    [`Context members that may be unavailable on ${version}`, inst.unavailableMembers, true,
+      [["access", (u) => u.access], ["program type", (u) => u.type],
+        ["availability", availability, "flag"]], memberRows],
     [`No data to check on ${version}`, inst.notChecked, true, [["program type", (u) => u.type]]],
   ];
   const section = el("details", "instance");
   section.open = true;
   section.append(el("summary", "", `${inst.name} (${inst.object})`));
-  for (const [title, uses = [], open, extra] of lists) {
+  for (const [title, uses = [], open, extra, rows = helperRows] of lists) {
     if (uses.length === 0) continue;
     const list = el("details");
     list.open = open;
-    list.append(el("summary", "", `${title} (${uses.length})`), usesTable(uses, extra));
+    list.append(el("summary", "", `${title} (${uses.length})`), usesTable(uses, extra, rows));
     section.append(list);
   }
   return section;
 }
 
-function usesTable(uses, extra) {
-  const headers = ["helper", ...extra.map(([header]) => header), ["calls", "count"], "first call"];
+function usesTable(uses, extra, {titles: [what, counted, firstAt], name, count}) {
+  const headers = [what, ...extra.map(([header]) => header), [counted, "count"], firstAt];
   const rows = uses.map((u) => [
-    el("td", "", u.helper),
+    el("td", "", name(u)),
     ...extra.map(([, cell, className]) => el("td", className, cell(u))),
-    el("td", "count", String(u.calls)),
+    el("td", "count", String(count(u))),
     el("td", "", u.first.program + (u.first.at ? ` at ${loc(u.first.at)}` : "")),
   ]);
   return table(headers, rows);
