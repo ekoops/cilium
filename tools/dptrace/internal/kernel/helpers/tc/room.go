@@ -4,7 +4,6 @@
 package tc
 
 import (
-	"fmt"
 	"math/bits"
 
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
@@ -34,6 +33,7 @@ const (
 		adjEncapL2Mask | adjDecapL3Mask
 
 	maxAdjustRoom = 0xfff
+	maxHeadAlloc  = 4 << 20 // KMALLOC_MAX_SIZE: skb_cow cannot make a larger head
 
 	ethPIP     = 0x0800 // ETH_P_IP
 	ethPIPv6   = 0x86dd // ETH_P_IPV6
@@ -61,18 +61,11 @@ func (t *tcHelpers) protocol() (uint16, error) {
 	return uint16(proto), err
 }
 
-// notGSO stops the run for a GSO packet: the helpers that resize the packet also change its
-// segmentation, which is not modelled. The packets of a test run are GSO only when the caller says
-// so.
-func (t *tcHelpers) notGSO() error {
+// isGSO is skb_is_gso. The packets of a test run are GSO only when the caller says so, and then
+// they have no gso_type.
+func (t *tcHelpers) isGSO() (bool, error) {
 	size, err := t.get("gso_size")
-	if err != nil {
-		return err
-	}
-	if size != 0 {
-		return fmt.Errorf("%w: a GSO packet", emu.ErrNotModelled)
-	}
-	return nil
+	return size != 0, err
 }
 
 // adjustRoom is bpf_skb_adjust_room. Leaving the checksum state of the skb alone is no change: the
@@ -81,7 +74,8 @@ func (t *tcHelpers) adjustRoom(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if err := t.context(args[0]); err != nil {
 		return 0, err
 	}
-	if err := t.notGSO(); err != nil {
+	gso, err := t.isGSO()
+	if err != nil {
 		return 0, err
 	}
 
@@ -140,13 +134,18 @@ func (t *tcHelpers) adjustRoom(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	}
 
 	if shrink {
-		return t.netShrink(off, size, flags, proto)
+		return t.netShrink(off, size, flags, proto, gso)
 	}
-	return t.netGrow(off, size, flags, proto)
+	return t.netGrow(off, size, flags, proto, gso)
 }
 
-// netGrow is bpf_skb_net_grow, without the GSO handling.
-func (t *tcHelpers) netGrow(off, n int, flags uint64, proto uint16) (uint64, error) {
+// netGrow is bpf_skb_net_grow. A GSO skb of a test run has no gso_type, so it is not a TCP one, and
+// the helper refuses it.
+func (t *tcHelpers) netGrow(off, n int, flags uint64, proto uint16, gso bool) (uint64, error) {
+	if gso {
+		return emu.ENOTSUPP.Ret(), nil
+	}
+
 	encap := flags&adjEncapL3Mask != 0
 	innerMacLen := int(flags >> adjEncapL2Shift)
 	if encap {
@@ -187,10 +186,13 @@ func (t *tcHelpers) netGrow(off, n int, flags uint64, proto uint16) (uint64, err
 	return 0, nil
 }
 
-// netShrink is bpf_skb_net_shrink, without the GSO handling.
-func (t *tcHelpers) netShrink(off, n int, flags uint64, proto uint16) (uint64, error) {
+// netShrink is bpf_skb_net_shrink, which refuses a GSO skb as netGrow does.
+func (t *tcHelpers) netShrink(off, n int, flags uint64, proto uint16, gso bool) (uint64, error) {
 	if flags&^(adjFixedGSO|adjDecapL3Mask|adjNoCSumReset) != 0 {
 		return emu.EINVAL.Ret(), nil
+	}
+	if gso {
+		return emu.ENOTSUPP.Ret(), nil
 	}
 	if err := t.skb.PopRoom(off, n); err != nil {
 		return helpers.ErrnoResult(err)
@@ -214,25 +216,26 @@ func (t *tcHelpers) changeHead(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if err := t.context(args[0]); err != nil {
 		return 0, err
 	}
-	if err := t.notGSO(); err != nil {
+	gso, err := t.isGSO()
+	if err != nil {
 		return 0, err
 	}
 
 	room, flags := uint32(args[1]), args[2]
 	length := uint32(t.skb.Len())
-	if flags != 0 || length+room > maxSKBLen || length+room < length {
+	if flags != 0 || (!gso && length+room > maxSKBLen) || length+room < length {
 		return emu.EINVAL.Ret(), nil
+	}
+	if room > maxHeadAlloc {
+		return emu.ENOMEM.Ret(), nil
 	}
 	return helpers.ErrnoResult(t.skb.PushHead(int(room)))
 }
 
 // changeProto is bpf_skb_change_proto: it makes or removes the room the other header needs, and
-// leaves the program to write it.
+// leaves the program to write it. A GSO skb of a test run has no gso_type for it to switch.
 func (t *tcHelpers) changeProto(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if err := t.context(args[0]); err != nil {
-		return 0, err
-	}
-	if err := t.notGSO(); err != nil {
 		return 0, err
 	}
 

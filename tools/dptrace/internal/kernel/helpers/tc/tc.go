@@ -148,7 +148,23 @@ func (t *tcHelpers) changeTail(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if t.skb.Encapsulated() {
 		return emu.ENOTSUPP.Ret(), nil
 	}
-	return 0, t.skb.ChangeTail(int(length))
+	if err := t.skb.ChangeTail(int(length)); err != nil {
+		return 0, err
+	}
+	return 0, t.resetGSO()
+}
+
+// resetGSO is skb_gso_reset, which bpf_skb_change_tail calls for a GSO skb even when the length is
+// the same. The gso_type it also clears is 0 in a test run.
+func (t *tcHelpers) resetGSO() error {
+	gso, err := t.isGSO()
+	if err != nil || !gso {
+		return err
+	}
+	if err := t.skb.Set("gso_size", 0); err != nil {
+		return err
+	}
+	return t.skb.Set("gso_segs", 0)
 }
 
 // minLen is __bpf_skb_min_len: a packet keeps the headers the skb knows.
