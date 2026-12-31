@@ -104,21 +104,25 @@ func measure(t *trace.Trace) widths {
 
 func writeStep(b *strings.Builder, s trace.Step, w widths) {
 	fmt.Fprintf(b, "%*d", w.number, s.N)
+	indent := "    "
+	if s.Inside != 0 {
+		indent = fmt.Sprintf("  in %d  ", s.Inside)
+	}
 	switch {
 	case s.Line != nil:
 		b.WriteString("  ")
 		writeLine(b, *s.Line, w)
 	case s.Helper != nil:
-		fmt.Fprintf(b, "    helper %s(%s) = %s\n", s.Helper.Name,
+		fmt.Fprintf(b, "%shelper %s(%s) = %s\n", indent, s.Helper.Name,
 			strings.Join(s.Helper.Args, ", "), s.Helper.Result)
 	case s.Map != nil:
-		fmt.Fprintf(b, "    %s\n", mapAccess(s.Map))
+		fmt.Fprintf(b, "%s%s\n", indent, mapAccess(s.Map))
 	case s.TailCall != nil:
-		fmt.Fprintf(b, "    %s\n", tailCall(s.TailCall))
+		fmt.Fprintf(b, "%s%s\n", indent, tailCall(s.TailCall))
 	case s.Event != nil:
-		fmt.Fprintf(b, "    event %s: %s\n", s.Event.Map, s.Event.Text)
+		fmt.Fprintf(b, "%sevent %s: %s\n", indent, s.Event.Map, s.Event.Text)
 	case s.Packet != nil:
-		fmt.Fprintf(b, "    packet %s\n", s.Packet.Summary)
+		fmt.Fprintf(b, "%spacket %s\n", indent, s.Packet.Summary)
 	}
 	writeInsns(b, s.Listing, w)
 }

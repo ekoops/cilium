@@ -89,12 +89,16 @@ func (r *Recorder) Watch(now func() []byte) {
 	r.packetNow, r.packetSeen = now, slices.Clone(now())
 }
 
-// Finish records what the last lines of the run changed in the packet, and ends the last line.
+// Finish records what the last lines of the run changed in the packet, ends the last line, and says
+// which line step holds each call step.
 func (r *Recorder) Finish() {
 	if r.failure == nil && len(r.segments) > 0 {
 		r.checkPacket(r.insns)
 	}
 	r.endLine(r.insns, 0)
+	for i := range r.segments {
+		markInside(r.segments[i].Steps)
+	}
 }
 
 // Redirect returns where the last redirect helper that took effect sent the packet, or nil.

@@ -311,14 +311,15 @@ function row(step) {
 
 function describe(s) {
   if (s.line) return ["line", loc(s.line), s.line.text];
+  const place = s.inside ? `in ${s.inside}` : "";
   if (s.helper) {
     const h = s.helper;
-    return ["helper", "", `helper ${h.name}(${h.args.join(", ")}) = ${h.result}`];
+    return ["helper", place, `helper ${h.name}(${h.args.join(", ")}) = ${h.result}`];
   }
-  if (s.map) return ["map", "", mapAccess(s.map)];
-  if (s.tail_call) return ["tail_call", "", tailCall(s.tail_call)];
-  if (s.event) return ["event", "", `event ${s.event.map}: ${s.event.text}`];
-  return ["packet", "", `packet ${s.packet.summary}`];
+  if (s.map) return ["map", place, mapAccess(s.map)];
+  if (s.tail_call) return ["tail_call", place, tailCall(s.tail_call)];
+  if (s.event) return ["event", place, `event ${s.event.map}: ${s.event.text}`];
+  return ["packet", place, `packet ${s.packet.summary}`];
 }
 
 function mapAccess(m) {

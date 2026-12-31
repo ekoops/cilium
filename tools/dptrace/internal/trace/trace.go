@@ -65,7 +65,7 @@ type Span struct{ Start, End uint64 }
 
 // Step is one thing that happened in a segment. N numbers it in the run, from 1 and across tail
 // calls. Exactly one of the fields from Line to Packet is set. Insns, Shown and Since are not in
-// the JSON, and Listing is.
+// the JSON, and Inside and Listing are.
 type Step struct {
 	N        int          `json:"n"`
 	Line     *source.Line `json:"line,omitempty"` // entered
@@ -75,6 +75,9 @@ type Step struct {
 	Event    *Event       `json:"event,omitempty"`
 	Packet   *Packet      `json:"packet,omitempty"` // changed
 
+	// Inside is the number of the line step that holds the call instruction of a helper, map or
+	// event step, or of a failed tail call; 0 for any other step.
+	Inside int `json:"inside,omitempty"`
 	// Insns are the instructions the step covers. A line step covers its own, up to the next line
 	// step or the tail call that leaves the program, and the steps of the calls it makes lie inside
 	// it. A call step covers its call instruction and what the call ran. A packet step covers none.
