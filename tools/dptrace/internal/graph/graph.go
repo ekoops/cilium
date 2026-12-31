@@ -32,6 +32,7 @@ type Program struct {
 	LiveInsns int
 	Calls     []Call
 	Helpers   []HelperCall
+	Context   []ContextAccess
 }
 
 type Call struct {
@@ -45,4 +46,13 @@ type Call struct {
 type HelperCall struct {
 	Helper asm.BuiltinFunc
 	At     source.Line // line of the call instruction, as BTF gives it
+}
+
+// ContextAccess is a load or a store through the context pointer in live code, of Size bytes at Off
+// from the start of the context of the program's type.
+type ContextAccess struct {
+	Off   int
+	Size  int
+	Write bool
+	At    source.Line // line of the instruction, as BTF gives it
 }

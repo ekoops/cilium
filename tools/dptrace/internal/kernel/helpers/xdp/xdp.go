@@ -16,6 +16,21 @@ import (
 
 const maxOffsetLen = 0xffff // bpf_xdp_pointer refuses a larger offset or length
 
+// touches are the members of struct xdp_md that a helper sets, or reads to decide what to do, from
+// net/core/filter.c of kernel v6.12: an adjust helper moves some of the packet pointers and checks
+// the move against the others. All of them take the context as their first argument.
+var touches = map[asm.BuiltinFunc][]string{
+	asm.FnXdpAdjustHead: {"data", "data_end", "data_meta"},
+	asm.FnXdpAdjustMeta: {"data", "data_meta"},
+	asm.FnXdpAdjustTail: {"data", "data_end"},
+}
+
+// Touches returns the members of the context that the helper reads or sets in an XDP program, in no
+// order.
+func Touches(fn asm.BuiltinFunc) []string {
+	return touches[fn]
+}
+
 // Helpers returns the helpers every program type may call and those that work on the packet of an
 // XDP program, the xdp_buff.
 func Helpers(k *helpers.Kernel, md *progtype.XDPMD) map[asm.BuiltinFunc]emu.Helper {

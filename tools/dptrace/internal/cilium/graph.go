@@ -16,6 +16,7 @@ import (
 	"github.com/cilium/ebpf/asm"
 
 	"github.com/cilium/cilium/pkg/bpf/analyze"
+	"github.com/cilium/cilium/tools/dptrace/internal/ctxscan"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
@@ -99,6 +100,15 @@ func programs(spec *ebpf.CollectionSpec, object string) ([]graph.Program, error)
 		lines := source.Lines(prog.Instructions, dir)
 		p.Start = lines[0]
 		p.LiveInsns, p.Calls, p.Helpers = liveCalls(reach, targets, lines)
+		accesses, err := ctxscan.Scan(prog.Instructions, liveMask(reach, len(prog.Instructions)))
+		if err != nil {
+			return nil, fmt.Errorf("program %s: %w", name, err)
+		}
+		for _, a := range accesses {
+			p.Context = append(p.Context, graph.ContextAccess{
+				Off: a.Off, Size: a.Size, Write: a.Write, At: lines[a.Index],
+			})
+		}
 		out = append(out, p)
 	}
 
@@ -168,6 +178,15 @@ func liveCalls(
 		}
 	}
 	return live, calls, helpers
+}
+
+// liveMask says for each of the n instructions of a program whether it can run.
+func liveMask(reach *analyze.Reachable, n int) []bool {
+	live := make([]bool, n)
+	for it, isLive := range reach.Instructions() {
+		live[it.InstructionIndex()] = isLive
+	}
+	return live
 }
 
 // removed lists the programs the loader dropped from the object.
