@@ -17,6 +17,8 @@ const (
 	highSlot  = 1 << 32 // the address space each region above 4 GiB gets for itself
 )
 
+const asideStart = 0xffff888000000000 // the direct map of x86-64
+
 // Region is a range of addresses backed by bytes, or by a context layout. Map is the map that holds
 // the bytes, for a region that a helper made out of a key or a value of one.
 type Region struct {
@@ -48,14 +50,20 @@ func (r *Region) SetOrigin(off int) {
 // land in another: a region above 4 GiB has a slot of 4 GiB to itself, one below has an unmapped
 // page after it.
 type Memory struct {
-	regions  []*Region // sorted by Base
-	byData   map[*byte]*Region
-	nextLow  uint64
-	nextHigh uint64
+	regions   []*Region // sorted by Base
+	byData    map[*byte]*Region
+	nextLow   uint64
+	nextHigh  uint64
+	nextAside uint64
 }
 
 func NewMemory() *Memory {
-	return &Memory{byData: map[*byte]*Region{}, nextLow: lowStart, nextHigh: highStart}
+	return &Memory{
+		byData:    map[*byte]*Region{},
+		nextLow:   lowStart,
+		nextHigh:  highStart,
+		nextAside: asideStart,
+	}
 }
 
 // Add maps data above 4 GiB. Adding the same bytes again returns the region they already have.
@@ -83,6 +91,13 @@ func (m *Memory) AddLow(name string, data []byte) (*Region, error) {
 
 func (m *Memory) AddContext(name string, size uint64, layout ContextLayout) *Region {
 	return m.place(&m.nextHigh, highSlot, &Region{Name: name, layout: layout, hi: size})
+}
+
+// AddContextAside is AddContext with an address that the other regions never take, so that adding
+// the region moves none of them. Registers name a region for any number inside it: the address is
+// not a round one that a program may hold, such as 1<<56, the last 8 bytes of ::1.
+func (m *Memory) AddContextAside(name string, size uint64, layout ContextLayout) *Region {
+	return m.place(&m.nextAside, highSlot, &Region{Name: name, layout: layout, hi: size})
 }
 
 func (m *Memory) place(next *uint64, span uint64, r *Region) *Region {

@@ -40,8 +40,8 @@ func (t *tcHelpers) lookupSocket(_ *emu.Machine, args [5]uint64) (uint64, error)
 	return 0, nil
 }
 
-// skAssign is bpf_sk_assign. A program can only hand it a socket a lookup returned, and the lookups
-// return none.
+// skAssign is bpf_sk_assign. A test run is never at TC ingress, so a call that passes the first
+// checks gives EOPNOTSUPP and the skb keeps its socket.
 func (t *tcHelpers) skAssign(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if err := t.context(args[0]); err != nil {
 		return 0, err
@@ -49,7 +49,7 @@ func (t *tcHelpers) skAssign(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if args[1] == 0 || args[2] != 0 {
 		return emu.EINVAL.Ret(), nil
 	}
-	return 0, fmt.Errorf("%w: %#x is not a socket", emu.ErrBadAccess, args[1])
+	return emu.EOPNOTSUPP.Ret(), nil
 }
 
 func skRelease(_ *emu.Machine, args [5]uint64) (uint64, error) {
@@ -59,10 +59,14 @@ func skRelease(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	return 0, nil
 }
 
-// getSocketCookie is bpf_get_socket_cookie of an skb. The skb of a test run belongs to a dummy
-// socket, which gets its cookie the first time a program asks.
+// getSocketCookie is bpf_get_socket_cookie of an skb: 0 for an skb with no socket. The skb of a
+// test run belongs to a dummy socket, which gets its cookie the first time a program asks.
 func (t *tcHelpers) getSocketCookie(_ *emu.Machine, args [5]uint64) (uint64, error) {
 	if err := t.context(args[0]); err != nil {
+		return 0, err
+	}
+	sk, err := t.get("sk")
+	if err != nil || sk == 0 {
 		return 0, err
 	}
 	if t.cookie == 0 {

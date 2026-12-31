@@ -22,6 +22,7 @@ const (
 	maxGSOSegs    = 65535
 	maxWireLen    = 65536
 	tcContextSize = 192 // sizeof(struct __sk_buff)
+	socketSize    = 80  // sizeof(struct bpf_sock)
 )
 
 // Input is what the caller gives: the packet, the context as a program of the type sees it in
@@ -76,7 +77,8 @@ func RunTC(ctx context.Context, cfg Config, prog *emu.Program, in Input) (Output
 	if err != nil {
 		return Output{}, err
 	}
-	if err := setTCContext(skb, in); err != nil {
+	sock := mem.AddContextAside("socket", socketSize, socket{})
+	if err := setTCContext(skb, in, sock.Base); err != nil {
 		return Output{}, err
 	}
 
@@ -96,9 +98,22 @@ func RunTC(ctx context.Context, cfg Config, prog *emu.Program, in Input) (Output
 	}, nil
 }
 
+// socket is the socket the skb of a test run belongs to, which the kernel allocates for it. Its
+// fields are not modelled, and the verifier refuses a write to it from a TC program.
+type socket struct{}
+
+func (socket) Load(uint64, int) (uint64, error) {
+	return 0, fmt.Errorf("%w: a read of the socket of the skb", emu.ErrNotModelled)
+}
+
+func (socket) Store(uint64, int, uint64) error {
+	return fmt.Errorf("%w: a TC program may not write the socket of the skb", emu.ErrBadAccess)
+}
+
 // setTCContext gives the members a program can read the value the kernel gives them: the ones the
-// caller supplies, and the ones the packet and the device it arrives on decide.
-func setTCContext(skb *progtype.SKBuff, in Input) error {
+// caller supplies, and the ones the packet, the device it arrives on and the socket of the skb
+// decide.
+func setTCContext(skb *progtype.SKBuff, in Input, sock uint64) error {
 	given, err := parseTCContext(in.Ctx)
 	if err != nil {
 		return err
@@ -124,6 +139,7 @@ func setTCContext(skb *progtype.SKBuff, in Input) error {
 	given["ifindex"] = uint64(dev.Ifindex)
 	given["pkt_type"] = uint64(packetType(in.Data, dev))
 	given["protocol"] = uint64(protocol(in.Data))
+	given["sk"] = sock
 	for _, name := range []string{"queue_mapping", "vlan_present", "vlan_tci", "vlan_proto",
 		"tc_index", "hash", "tc_classid", "napi_id", "tstamp_type"} {
 		given[name] = 0
