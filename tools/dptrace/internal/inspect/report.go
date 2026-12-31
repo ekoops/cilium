@@ -16,6 +16,8 @@ type Part string
 
 // The parts of the state.
 const (
+	// Ctx is the members of the context that the programs of the run touch.
+	Ctx Part = "ebpf:ctx"
 	// Packet is the packet, by header and by field, and the members of its context.
 	Packet Part = "packet"
 	// Registers is the registers of the frame that runs.
@@ -36,7 +38,7 @@ const (
 
 // Parts returns the parts that exist, in the order they are listed.
 func Parts() []Part {
-	return []Part{Packet, Registers, Stack, Maps, Globals, Kernel, Run, Locals}
+	return []Part{Ctx, Packet, Registers, Stack, Maps, Globals, Kernel, Run, Locals}
 }
 
 // Change says how an item differs between the two ends of a step.
@@ -65,6 +67,7 @@ type Report struct {
 	Error   *trace.Error      `json:"error,omitempty"` // set when the run stopped early
 	Changed map[Part][]string `json:"changed"`         // the names of the items each part changed
 
+	Ctx       *CtxPart       `json:"ebpf:ctx,omitempty"`
 	Packet    *PacketPart    `json:"packet,omitempty"`
 	Registers *RegistersPart `json:"ebpf:registers,omitempty"`
 	Stack     *StackPart     `json:"ebpf:stack,omitempty"`
@@ -116,6 +119,7 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	}
 
 	_, wantPacket := find(want, Packet)
+	_, wantCtx := find(want, Ctx)
 	regs, wantRegs := find(want, Registers)
 	stack, wantStack := find(want, Stack)
 	frame, err := stack.frame(len(after.Frames) - 1)
@@ -152,6 +156,7 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	localsP, changedLocals := localsPart(before, after, localsSpec.Arg)
 
 	packetP, changedPacket := packetPart(packetBefore, packetAfter)
+	ctxP, changedCtx := ctxPart(before, after)
 	regsP, changedRegs := registersPart(before, after, regs.Arg)
 	stackP, changedStack := stackPart(before, after, frame)
 	runP, changedRun := runPart(c.kernel.State(), before.Run, after.Run)
@@ -161,6 +166,7 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 		Error:   runErr,
 		Changed: map[Part][]string{
 			Packet:    changedPacket,
+			Ctx:       changedCtx,
 			Registers: changedRegs,
 			Stack:     changedStack,
 			Maps:      changedMaps(diffs),
@@ -172,6 +178,9 @@ func Build(l trace.Located, runErr *trace.Error, c *Capture, want []Spec) (*Repo
 	}
 	if wantPacket {
 		r.Packet = packetP
+	}
+	if wantCtx {
+		r.Ctx = ctxP
 	}
 	if wantRegs {
 		r.Registers = regsP

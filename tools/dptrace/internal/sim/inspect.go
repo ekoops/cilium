@@ -40,7 +40,7 @@ func Inspect(
 	}
 	names := newNamer(l.world, nil)
 	c := inspect.NewCapture(names.Map, names.Listed(), names.Variables(), names.Debug(), l.kernel,
-		inspect.Points(step)...)
+		contextMembers(l.world.Graph, l.typ), inspect.Points(step)...)
 	if _, err := l.run(ctx, c, c.Watch, opts); err != nil && !isFault(err) {
 		return tr, nil, err
 	}

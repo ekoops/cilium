@@ -13,19 +13,22 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 )
 
-// Context is what a capture reads of the context a program runs with: its packet, and the members
-// that hold a value as their name and their value in text, zero being "0".
+// Context is what a capture reads of the context a program runs with: its packet, the members that
+// hold a value as their name and their value in text, zero being "0", and the text of one member.
 type Context interface {
 	Packet() []byte
 	Members() iter.Seq2[string, string]
+	Text(name string) (string, bool)
 }
 
 // State is the state of a run at one point. The members have no Change. Frames go from the program
-// the run started with to the one that runs. Maps has the entries of each map the capture was
-// given, in its order, and Vars the bytes of each variable.
+// the run started with to the one that runs. Ctx has the members of the context the capture was
+// given, Maps the entries of each map it was given, in its order, and Vars the bytes of each
+// variable.
 type State struct {
 	Packet  []byte
 	Members []Item
+	Ctx     []Item
 	Frames  []Frame
 	Maps    [][]Entry
 	Vars    [][]byte
@@ -68,22 +71,25 @@ type Capture struct {
 	vars     []Variable
 	debug    Debug
 	kernel   *helpers.Kernel
-	points   []Point // in order, none twice
-	states   []State // those of the points the run got to
-	insns    uint64  // the instructions started
+	members  []string // the members of the context that the state keeps
+	points   []Point  // in order, none twice
+	states   []State  // those of the points the run got to
+	insns    uint64   // the instructions started
 	redirect *helpers.Redirect
 }
 
 // NewCapture returns a capture of the state at points. mapName gives the name of a map, for the
 // registers that point to one, maps are the maps whose entries it keeps, vars the variables whose
 // bytes it keeps, debug gives the debug information of the programs for the variables of their
-// source, and kernel is the kernel the run goes on in.
+// source, kernel is the kernel the run goes on in, and members are the members of the context whose
+// text it keeps.
 func NewCapture(
 	mapName func(emu.Map) string,
 	maps []Map,
 	vars []Variable,
 	debug Debug,
 	kernel *helpers.Kernel,
+	members []string,
 	points ...Point,
 ) *Capture {
 	return &Capture{
@@ -92,6 +98,7 @@ func NewCapture(
 		vars:    vars,
 		debug:   debug,
 		kernel:  kernel,
+		members: members,
 		points:  slices.Compact(slices.SortedFunc(slices.Values(points), Point.compare)),
 	}
 }
@@ -147,6 +154,11 @@ func (c *Capture) read(ended bool, shown int) State {
 	}
 	for name, value := range c.ctx.Members() {
 		s.Members = append(s.Members, Item{Name: name, Value: value})
+	}
+	for _, name := range c.members {
+		if text, ok := c.ctx.Text(name); ok {
+			s.Ctx = append(s.Ctx, Item{Name: name, Value: text})
+		}
 	}
 	return s
 }

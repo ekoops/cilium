@@ -56,7 +56,7 @@ const (
 	decimal format = iota
 	hex
 	etherType // a 16-bit Ethernet type in network byte order, as the context holds it
-	hidden    // not given: a pointer, which the packet says better
+	hidden    // a pointer: Text gives it in hex, Members leaves it to the packet
 )
 
 var skbFields = []field{
@@ -198,11 +198,22 @@ func (s *SKBuff) Members() iter.Seq2[string, string] {
 	}
 }
 
+// Text gives a member that holds a number, such as cb[2], as text, and whether it has a value. A
+// pointer is its address in hex. Zero is "0" in every format.
+func (s *SKBuff) Text(name string) (string, bool) {
+	f, _, _ := lookup(name)
+	v, ok := s.Get(name)
+	if f == nil || !ok {
+		return "", false
+	}
+	return f.text(v), true
+}
+
 func (f *field) text(v uint64) string {
 	switch {
 	case v == 0:
 		return "0"
-	case f.show == hex:
+	case f.show == hex || f.show == hidden:
 		return "0x" + strconv.FormatUint(v, 16)
 	case f.show == etherType:
 		return fmt.Sprintf("0x%04x", bits.ReverseBytes16(uint16(v)))
@@ -266,6 +277,14 @@ func (s *SKBuff) markGiven(off, size int) {
 	for w := off / 4; w <= (off+size-1)/4; w++ {
 		s.given[w] = true
 	}
+}
+
+// step is the size of what Set takes of the member: the elements of an array, or the member.
+func (f *field) step() int {
+	if f.array {
+		return 4
+	}
+	return f.size
 }
 
 // element names what Set takes for the 4 bytes at off of the member: cb[2] for an array, else its

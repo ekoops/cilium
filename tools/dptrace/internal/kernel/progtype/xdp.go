@@ -25,9 +25,19 @@ const (
 	xdpOffDataEnd   = 4
 	xdpOffDataMeta  = 8
 	xdpOffIngress   = 12
+	xdpOffRxQueue   = 16
 	xdpOffEgress    = 20
 	xdpRxQueueIndex = 0
 )
+
+var xdpFields = []field{
+	{name: "data", off: xdpOffData, size: 4, show: hidden},
+	{name: "data_end", off: xdpOffDataEnd, size: 4, show: hidden},
+	{name: "data_meta", off: xdpOffDataMeta, size: 4, show: hidden},
+	{name: "ingress_ifindex", off: xdpOffIngress, size: 4},
+	{name: "rx_queue_index", off: xdpOffRxQueue, size: 4},
+	{name: "egress_ifindex", off: xdpOffEgress, size: 4},
+}
 
 // XDPMD is the context of an XDP program, a struct xdp_md, over the packet of a test run. The
 // packet sits in a frame of 4,096 bytes, with room before and after it and the metadata in front of
@@ -87,6 +97,21 @@ func (x *XDPMD) Members() iter.Seq2[string, string] {
 			yield("rx_queue_index", strconv.Itoa(xdpRxQueueIndex))
 		}
 	}
+}
+
+// Text gives a member of struct xdp_md as text, and whether a program can read it: a pointer is its
+// address in hex.
+func (x *XDPMD) Text(name string) (string, bool) {
+	for i := range xdpFields {
+		f := &xdpFields[i]
+		if f.name != name {
+			continue
+		}
+
+		v, err := x.Load(uint64(f.off), 4)
+		return f.text(v), err == nil
+	}
+	return "", false
 }
 
 // Output is what BPF_PROG_TEST_RUN returns as the packet: the metadata comes first.

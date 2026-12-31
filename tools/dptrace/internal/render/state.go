@@ -26,6 +26,10 @@ func State(t *trace.Trace, r *inspect.Report) string {
 	b.WriteString(Step(t, r.Step))
 	fmt.Fprintf(&b, "changed  %s\n", changedParts(r.Changed))
 
+	if p := r.Ctx; p != nil {
+		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Ctx, changeCount(countChanged(p.Items)))
+		writeRows(&b, p.Items, itemValue)
+	}
 	if p := r.Packet; p != nil {
 		fmt.Fprintf(&b, "\n%s  %s\n", inspect.Packet, changeCount(len(r.Changed[inspect.Packet])))
 		writeItems(&b, "fields", p.Fields)
