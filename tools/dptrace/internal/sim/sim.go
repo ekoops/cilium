@@ -23,6 +23,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/tc"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/helpers/xdp"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/profile"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/progtype"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/testrun"
@@ -92,7 +93,7 @@ func Run(
 		Packet:      &trace.Packet{Summary: packet.Summary(l.data)},
 		Segments:    rec.Segments(),
 		Assumptions: assumptions(sc.Kernel, arrival(l.typ, sc.Ctx), rec.Read()),
-		Warnings:    warnings(check.Run(sc.Kernel, l.world.Graph)),
+		Warnings:    warnings(check.Run(onEmulated(sc.Kernel), l.world.Graph)),
 		Error:       rec.Error(err),
 	}
 	if tr.Error == nil {
@@ -130,6 +131,9 @@ func load(prep Preparer, sc *scenario.Scenario) (*loaded, error) {
 	if sc.Start == nil || sc.Packet == nil {
 		return nil, errors.New("the scenario needs a start and a packet to run")
 	}
+	if err := requireEmulated(sc.Kernel); err != nil {
+		return nil, err
+	}
 	data, err := sc.Packet.Bytes()
 	if err != nil {
 		return nil, fmt.Errorf("packet: %w", err)
@@ -159,6 +163,27 @@ func load(prep Preparer, sc *scenario.Scenario) (*loaded, error) {
 		devices: devices,
 		kernel:  helpers.New(sc.Kernel),
 	}, nil
+}
+
+// requireEmulated refuses a kernel that names another release than the emulated one: a run on it
+// would be the behaviour of the emulated release under the name of another. A kernel that names no
+// release is on the emulated one.
+func requireEmulated(k *state.Kernel) error {
+	if k == nil || k.Version.IsZero() || k.Version == profile.Emulated {
+		return nil
+	}
+	return fmt.Errorf("kernel: version: a run is on %s only, not %s (check takes any version)",
+		profile.Emulated, k.Version)
+}
+
+// onEmulated returns the kernel of a run: the scenario's, on the emulated release.
+func onEmulated(k *state.Kernel) *state.Kernel {
+	on := new(state.Kernel)
+	if k != nil {
+		*on = *k
+	}
+	on.Version = profile.Emulated
+	return on
 }
 
 // run runs the start program with obs watching it. watch gets the context the program runs with, as

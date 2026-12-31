@@ -12,9 +12,13 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
 )
 
-// Latest is the newest release the table was built from. A scenario that names no kernel version
-// gets this one.
+// Latest is the newest release the table was built from. A check of a scenario that names no kernel
+// version judges it on this one.
 var Latest = state.Version{Major: 7, Minor: 4}
+
+// Emulated is the one release the emulator implements: the helpers, the test run and the context
+// follow its kernel, so it is the only release a run is on. A check takes any release.
+var Emulated = state.Version{Major: 6, Minor: 12}
 
 // Since returns the first kernel release that allows the helper in programs of the given type. The
 // zero version means no release does. The table covers TC and XDP programs and the helpers up to

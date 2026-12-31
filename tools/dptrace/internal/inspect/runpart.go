@@ -44,7 +44,7 @@ func versionText(k *state.Kernel) string {
 	if k != nil && !k.Version.IsZero() {
 		return k.Version.String()
 	}
-	return profile.Latest.String() + " (default: the latest the tool knows)"
+	return profile.Emulated.String() + " (default: the only release the tool runs)"
 }
 
 func redirectText(k *state.Kernel, r *helpers.Redirect) string {
