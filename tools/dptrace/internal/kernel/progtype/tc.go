@@ -29,11 +29,14 @@ const (
 
 	ethHeaderLen = 14
 	unset        = -1 // the transport header before anything sets it
+
+	noQueueMapping = 0xffff // NO_QUEUE_MAPPING
 )
 
 // field is a member of struct __sk_buff and the access rules a TC program is under. Offsets and
 // sizes are those of bpf/include/linux/bpf.h, the rules those of tc_cls_act_is_valid_access in
-// net/core/filter.c. Members a TC program may not access are left out.
+// net/core/filter.c, and what a write keeps those of bpf_convert_ctx_access. Members a TC program
+// may not access are left out.
 type field struct {
 	name  string
 	off   int
@@ -41,6 +44,8 @@ type field struct {
 	write bool   // a TC program may write it, with a 4-byte access unless exact says otherwise
 	exact int    // the only access size allowed; zero means reads of any smaller size are fine
 	array bool   // an access of any size inside it is fine
+	keep  int    // the low bytes of a write that the kernel stores, when it stores fewer than 4
+	drop  uint64 // a write of this value or more is not stored; zero means any is
 	show  format // how Members gives it
 }
 
@@ -58,7 +63,7 @@ var skbFields = []field{
 	{name: "len", off: offLen, size: 4},
 	{name: "pkt_type", off: 4, size: 4},
 	{name: "mark", off: 8, size: 4, write: true, show: hex},
-	{name: "queue_mapping", off: 12, size: 4, write: true},
+	{name: "queue_mapping", off: 12, size: 4, write: true, keep: 2, drop: noQueueMapping},
 	{name: "protocol", off: 16, size: 4, show: etherType},
 	{name: "vlan_present", off: 20, size: 4},
 	{name: "vlan_tci", off: 24, size: 4},
@@ -66,10 +71,10 @@ var skbFields = []field{
 	{name: "priority", off: 32, size: 4, write: true, show: hex},
 	{name: "ingress_ifindex", off: 36, size: 4},
 	{name: "ifindex", off: 40, size: 4},
-	{name: "tc_index", off: 44, size: 4, write: true},
+	{name: "tc_index", off: 44, size: 4, write: true, keep: 2},
 	{name: "cb", off: 48, size: 20, write: true, array: true, show: hex},
 	{name: "hash", off: 68, size: 4, show: hex},
-	{name: "tc_classid", off: 72, size: 4, write: true, show: hex},
+	{name: "tc_classid", off: 72, size: 4, write: true, keep: 2, show: hex},
 	{name: "data", off: offData, size: 4, exact: 4, show: hidden},
 	{name: "data_end", off: offDataEnd, size: 4, exact: 4, show: hidden},
 	{name: "napi_id", off: 84, size: 4},
@@ -235,8 +240,15 @@ func (s *SKBuff) Load(off uint64, size int) (uint64, error) {
 }
 
 func (s *SKBuff) Store(off uint64, size int, val uint64) error {
-	if _, err := s.field(off, size, true); err != nil {
+	f, err := s.field(off, size, true)
+	if err != nil {
 		return err
+	}
+	if f.drop != 0 && val >= f.drop {
+		return nil
+	}
+	if f.keep != 0 {
+		val &= 1<<(8*f.keep) - 1
 	}
 	if err := emu.WriteLE(s.buf[off:], size, val); err != nil {
 		return err
