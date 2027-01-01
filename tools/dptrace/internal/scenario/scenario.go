@@ -17,16 +17,16 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/packet"
 )
 
-// Config values, in NodeConfig and in Instance.Config, are given by variable name: a bool, an
-// integer (json.Number) or the hex bytes of the variable (string).
+// Variable values, in Scenario.Variables and in Instance.Variables, are given by the name the
+// object declares: a bool, an integer (json.Number) or the hex bytes of the variable (string).
 type Scenario struct {
-	Kernel     *state.Kernel      `json:"kernel,omitempty"`
-	NodeConfig map[string]any     `json:"node_config,omitempty"` // for every instance
-	Instances  []Instance         `json:"instances"`
-	Start      *Start             `json:"start,omitempty"`
-	Ctx        map[string]uint64  `json:"ctx,omitempty"` // members of the program context
-	Packet     *packet.Packet     `json:"packet,omitempty"`
-	Maps       map[string][]Entry `json:"maps,omitempty"` // contents, by map name
+	Kernel    *state.Kernel      `json:"kernel,omitempty"`
+	Variables map[string]any     `json:"variables,omitempty"` // for the instances that declare them
+	Instances []Instance         `json:"instances"`
+	Start     *Start             `json:"start,omitempty"`
+	Ctx       map[string]uint64  `json:"ctx,omitempty"` // members of the program context
+	Packet    *packet.Packet     `json:"packet,omitempty"`
+	Maps      map[string][]Entry `json:"maps,omitempty"` // contents, by map name
 }
 
 // Entry is an element of a map. Key and Value are values of the types the BTF of the object gives
@@ -38,9 +38,9 @@ type Entry struct {
 
 // Instance is one loaded copy of an object.
 type Instance struct {
-	Name   string         `json:"name"`
-	Object string         `json:"object"`
-	Config map[string]any `json:"config,omitempty"`
+	Name      string         `json:"name"`
+	Object    string         `json:"object"`
+	Variables map[string]any `json:"variables,omitempty"`
 }
 
 // Start is the program a run starts in.
@@ -70,7 +70,7 @@ func (s *Scenario) Marshal() ([]byte, error) {
 }
 
 func (s *Scenario) Validate() error {
-	errs := checkConfig("node_config", s.NodeConfig)
+	errs := checkVariables("variables", s.Variables)
 	if s.Kernel != nil {
 		errs = append(errs, s.Kernel.Validate())
 	}
@@ -91,7 +91,8 @@ func (s *Scenario) Validate() error {
 		if in.Object == "" {
 			errs = append(errs, fmt.Errorf("instance %q: empty object", in.Name))
 		}
-		errs = append(errs, checkConfig(fmt.Sprintf("instance %q: config", in.Name), in.Config)...)
+		errs = append(errs,
+			checkVariables(fmt.Sprintf("instance %q: variables", in.Name), in.Variables)...)
 	}
 
 	if s.Start != nil && !names[s.Start.Instance] {
@@ -122,10 +123,10 @@ func checkMaps(contents map[string][]Entry) []error {
 	return errs
 }
 
-func checkConfig(where string, cfg map[string]any) []error {
+func checkVariables(where string, vars map[string]any) []error {
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(cfg)) {
-		if err := checkValue(cfg[name]); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if err := checkValue(vars[name]); err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", where, name, err))
 		}
 	}

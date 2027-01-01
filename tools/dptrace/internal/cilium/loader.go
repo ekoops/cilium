@@ -4,12 +4,14 @@
 package cilium
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/cilium/ebpf"
 
 	"github.com/cilium/cilium/pkg/bpf"
+	"github.com/cilium/cilium/pkg/datapath/config/types"
 	"github.com/cilium/cilium/pkg/identity"
 	"github.com/cilium/cilium/pkg/maps/callsmap"
 	"github.com/cilium/cilium/pkg/maps/policymap"
@@ -45,17 +47,13 @@ func NewLoader() load.Loader {
 	return &loader{endpoints: make(map[uint64]string)}
 }
 
-// Prepare applies the config of the instance, names its maps as the loader does and prepares the
-// spec, which drops what the config cannot reach.
+// Prepare names the maps of the instance as the loader does and prepares the spec, which drops what
+// its variables cannot reach.
 func (l *loader) Prepare(
 	sc *scenario.Scenario,
 	in scenario.Instance,
 	spec *ebpf.CollectionSpec,
 ) (*ebpf.CollectionSpec, graphbuild.Tails, error) {
-	if err := applyConfig(spec, sc.NodeConfig, in.Config); err != nil {
-		return nil, graphbuild.Tails{}, err
-	}
-
 	renames, err := mapRenames(in.Object, spec)
 	if err != nil {
 		return nil, graphbuild.Tails{}, err
@@ -187,6 +185,16 @@ func insertPolicyPrograms(
 		}
 	}
 	return nil
+}
+
+// lookupVariable finds the config variable of the agent with the name, which the object declares as
+// __config_<name> in .rodata.config.
+func lookupVariable(spec *ebpf.CollectionSpec, name string) (*ebpf.VariableSpec, error) {
+	v := spec.Variables[types.ConstantPrefix+name]
+	if v == nil || v.SectionName != types.ConstantSection {
+		return nil, errors.New("no such variable in the object")
+	}
+	return v, nil
 }
 
 // variable returns the value of an unsigned integer variable of the spec: what the config of the

@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cilium/ebpf"
+
 	"github.com/cilium/cilium/pkg/datapath/config/types"
 	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
 	"github.com/cilium/cilium/tools/dptrace/internal/load"
@@ -25,8 +27,15 @@ type configDump struct {
 	Variables map[string][]byte `json:"variables"`
 }
 
-// ScenarioFromDump returns a scenario with one instance of object, configured with every value of
-// the dump: the node-level ones in node_config, the others in the instance.
+const nodeKindTag = "kind:node"
+
+// isNodeLevel tells the variables every object has (NODE_CONFIG) from the ones of one object.
+func isNodeLevel(v *ebpf.VariableSpec) bool {
+	return v.Type != nil && slices.Contains(v.Type.Tags, nodeKindTag)
+}
+
+// ScenarioFromDump returns a scenario with one instance of object, with every value of the dump set
+// by the name the object declares: the node-level ones at the top, the others in the instance.
 func ScenarioFromDump(
 	objects fs.FS,
 	name, object string,
@@ -68,11 +77,11 @@ func ScenarioFromDump(
 		if isNodeLevel(v) {
 			level = node
 		}
-		level[cfgName] = btfvalue.DecodeVariable(v, spec.ByteOrder, raw)
+		level[full] = btfvalue.DecodeVariable(v, spec.ByteOrder, raw)
 	}
 
 	return &scenario.Scenario{
-		NodeConfig: node,
-		Instances:  []scenario.Instance{{Name: name, Object: object, Config: cfg}},
+		Variables: node,
+		Instances: []scenario.Instance{{Name: name, Object: object, Variables: cfg}},
 	}, nil
 }

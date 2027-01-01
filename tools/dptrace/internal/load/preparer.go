@@ -26,8 +26,8 @@ import (
 // Loader does for the objects of a scenario what the scenario does not say. It is temporary: the
 // scenario will say all of it. A Loader serves one scenario.
 type Loader interface {
-	// Prepare sets the variables of the instance in the spec, names its maps and drops what the
-	// instance cannot reach. It returns the spec that remains and where its programs sit in the
+	// Prepare names the maps of the instance and drops what its variables cannot reach: the spec
+	// already holds them. It returns the spec that remains and where its programs sit in the
 	// program arrays.
 	Prepare(
 		sc *scenario.Scenario,
@@ -80,17 +80,21 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 		w.Decode = p.Decode(sc.Kernel)
 	}
 	ld := p.NewLoader()
+	vars := newVariables(sc)
 	sh := &shared{
 		pins:  make(map[string]emu.Map),
 		debug: make(map[string]func() (*locals.Debug, error)),
 	}
 	for _, in := range sc.Instances {
-		inst, g, err := p.load(ld, sc, in, sh)
+		inst, g, err := p.load(ld, sc, in, sh, vars)
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
 		w.Instances = append(w.Instances, inst)
 		w.Graph.Instances = append(w.Graph.Instances, g)
+	}
+	if err := vars.unreached(); err != nil {
+		return nil, err
 	}
 	return w, nil
 }
@@ -99,13 +103,17 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 // can run.
 func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
 	ld := p.NewLoader()
+	vars := newVariables(sc)
 	g := &graph.Graph{}
 	for _, in := range sc.Instances {
-		inst, err := p.instanceGraph(ld, sc, in)
+		inst, err := p.instanceGraph(ld, sc, in, vars)
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
 		g.Instances = append(g.Instances, inst)
+	}
+	if err := vars.unreached(); err != nil {
+		return nil, err
 	}
 	return g, nil
 }
@@ -114,8 +122,9 @@ func (p Preparer) instanceGraph(
 	ld Loader,
 	sc *scenario.Scenario,
 	in scenario.Instance,
+	vars *variables,
 ) (graph.Instance, error) {
-	prep, err := prepare(ld, p.Objects, sc, in)
+	prep, err := prepare(ld, p.Objects, sc, in, vars)
 	if err != nil {
 		return graph.Instance{}, err
 	}
@@ -127,8 +136,9 @@ func (p Preparer) load(
 	sc *scenario.Scenario,
 	in scenario.Instance,
 	sh *shared,
+	vars *variables,
 ) (sim.Instance, graph.Instance, error) {
-	prep, err := prepare(ld, p.Objects, sc, in)
+	prep, err := prepare(ld, p.Objects, sc, in, vars)
 	if err != nil {
 		return sim.Instance{}, graph.Instance{}, err
 	}
@@ -155,9 +165,13 @@ func prepare(
 	objects fs.FS,
 	sc *scenario.Scenario,
 	in scenario.Instance,
+	vars *variables,
 ) (*prepared, error) {
 	spec, data, err := Spec(objects, in.Object)
 	if err != nil {
+		return nil, err
+	}
+	if err := vars.set(spec, in.Variables); err != nil {
 		return nil, err
 	}
 	kept, tails, err := ld.Prepare(sc, in, spec)
