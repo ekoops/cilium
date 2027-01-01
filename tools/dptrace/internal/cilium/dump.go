@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/cilium/cilium/pkg/datapath/config/types"
+	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 )
 
@@ -66,7 +67,7 @@ func ScenarioFromDump(
 		if isNodeLevel(v) {
 			level = node
 		}
-		level[cfgName] = decode(v, spec.ByteOrder, raw)
+		level[cfgName] = btfvalue.DecodeVariable(v, spec.ByteOrder, raw)
 	}
 
 	return &scenario.Scenario{
