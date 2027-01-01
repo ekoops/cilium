@@ -24,6 +24,12 @@ const (
 	module   = "github.com/cilium/cilium/"
 	tool     = module + "tools/dptrace/"
 	edge     = tool + "internal/cilium"
+
+	// analyze is the one package of the repository that generic code may import: general eBPF
+	// analysis (blocks, reachability, constant variables) with no convention of Cilium's, which
+	// travels with the tool as the cilium/ebpf library does. Its one dependency is
+	// pkg/container/set.
+	analyze = module + "pkg/bpf/analyze"
 )
 
 var (
@@ -56,7 +62,7 @@ func genericDirs(t *testing.T) []string {
 // forbidden says whether a generic package may not import path. The path of internal/cilium is
 // under tools/dptrace/ and so is not enough: it imports Cilium, and so would the package.
 func forbidden(path string) bool {
-	if !strings.HasPrefix(path, module) {
+	if !strings.HasPrefix(path, module) || path == analyze {
 		return false
 	}
 	return !strings.HasPrefix(path, tool) || path == edge || strings.HasPrefix(path, edge+"/")

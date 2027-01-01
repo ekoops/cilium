@@ -15,6 +15,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/emu"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/cilium/tools/dptrace/internal/graphbuild"
 	"github.com/cilium/cilium/tools/dptrace/internal/locals"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/sim"
@@ -117,7 +118,11 @@ func prepare(objects fs.FS, sc *scenario.Scenario, in scenario.Instance) (*prepa
 }
 
 func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
-	progs, err := programs(p.spec, in.Object)
+	tails, err := tailSlots(p.spec)
+	if err != nil {
+		return graph.Instance{}, err
+	}
+	progs, err := graphbuild.Programs(p.spec, buildDir(p.spec, in.Object), tails)
 	if err != nil {
 		return graph.Instance{}, err
 	}

@@ -4,71 +4,34 @@
 package cilium
 
 import (
-	"github.com/cilium/ebpf/asm"
+	"fmt"
 
-	"github.com/cilium/cilium/pkg/bpf/analyze"
-	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/ebpf"
+
+	"github.com/cilium/cilium/tools/dptrace/internal/graphbuild"
 )
 
 const callsMap = "cilium_calls"
 
-type tailCall struct {
-	mapName string
-	slot    uint32
-	static  bool
-}
-
-// tailCallAt reports whether the instruction is a tail call. Like the loader (see
-// bpf/include/bpf/tailcall.h), it finds the map and the slot in the instructions that set R2 and
-// R3. Unlike the loader, it also reports calls whose slot is only known at run time.
-func tailCallAt(it *analyze.Iterator) (tailCall, bool) {
-	call := it.Instruction()
-	if !call.IsBuiltinCall() || call.Constant != int64(asm.FnTailCall) {
-		return tailCall{}, false
+// tailSlots reads the program array the loader filled: the slot of each tail program and back.
+func tailSlots(spec *ebpf.CollectionSpec) (graphbuild.Tails, error) {
+	tails := graphbuild.Tails{
+		Slots:   make(map[string]uint32),
+		Targets: map[string]map[uint32]string{callsMap: {}},
 	}
 
-	var (
-		tc                tailCall
-		haveMap, haveSlot bool
-	)
-	bt := it.Backtrack()
-	for !(haveMap && haveSlot) && bt.Previous() {
-		ins := bt.Instruction()
-		switch {
-		case !haveSlot && writes(ins, asm.R3):
-			haveSlot = true
-			if isMovImm(ins) {
-				tc.static, tc.slot = true, uint32(ins.Constant)
-			}
-		case !haveMap && writes(ins, asm.R2):
-			haveMap = true
-			if ins.IsLoadFromMap() {
-				tc.mapName = ins.Reference()
-			}
+	calls := spec.Maps[callsMap]
+	if calls == nil {
+		return tails, nil
+	}
+	for _, kv := range calls.Contents {
+		slot, okSlot := kv.Key.(uint32)
+		name, okName := kv.Value.(string)
+		if !okSlot || !okName {
+			return graphbuild.Tails{}, fmt.Errorf("unexpected entry %v in map %s", kv, callsMap)
 		}
+		tails.Slots[name] = slot
+		tails.Targets[callsMap][slot] = name
 	}
-	return tc, true
-}
-
-func (t tailCall) call(targets map[uint32]string) graph.Call {
-	c := graph.Call{Map: t.mapName}
-	if t.static {
-		c.Slot = &t.slot
-		if t.mapName == callsMap {
-			c.Target = targets[t.slot]
-		}
-	}
-	return c
-}
-
-func writes(ins *asm.Instruction, reg asm.Register) bool {
-	switch ins.OpCode.Class() {
-	case asm.ALUClass, asm.ALU64Class, asm.LdClass, asm.LdXClass:
-		return ins.Dst == reg
-	}
-	return false
-}
-
-func isMovImm(ins *asm.Instruction) bool {
-	return ins.OpCode.ALUOp() == asm.Mov && ins.OpCode.Source() == asm.ImmSource
+	return tails, nil
 }
