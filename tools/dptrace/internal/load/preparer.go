@@ -71,7 +71,9 @@ func (s *shared) debugOf(name string, data []byte) func() (*locals.Debug, error)
 	return open
 }
 
-// Prepare loads every instance, with its maps and programs linked.
+// Prepare loads every instance, with its maps and programs linked and the entries of the scenario
+// in its maps. It works in phases: the spec of every instance is prepared, the keys of maps: are
+// resolved against them, and then each instance is linked.
 func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 	w := &sim.World{Graph: &graph.Graph{}}
 	if p.Decode != nil {
@@ -79,19 +81,42 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 	}
 	ld := p.NewLoader()
 	vars := newVariables(sc)
+	preps := make([]*prepared, len(sc.Instances))
+	for i, in := range sc.Instances {
+		prep, err := prepare(ld, p.Objects, sc, in, vars)
+		if err != nil {
+			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
+		}
+		preps[i] = prep
+	}
+	if err := vars.unreached(); err != nil {
+		return nil, err
+	}
+
+	targets, dropped, err := mapTargets(sc, preps)
+	if err != nil {
+		return nil, err
+	}
+	w.Dropped = dropped
+
 	sh := &shared{
 		pins:  make(map[string]emu.Map),
 		debug: make(map[string]func() (*locals.Debug, error)),
 	}
-	for _, in := range sc.Instances {
-		inst, g, err := p.load(ld, sc, in, sh, vars)
+	for i, in := range sc.Instances {
+		g, err := preps[i].graphOf(in)
+		if err != nil {
+			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
+		}
+		inst, err := preps[i].link(ld, sc, in, sh)
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
 		w.Instances = append(w.Instances, inst)
 		w.Graph.Instances = append(w.Graph.Instances, g)
 	}
-	if err := vars.unreached(); err != nil {
+
+	if err := fillEntries(targets, w.Instances); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -127,25 +152,6 @@ func (p Preparer) instanceGraph(
 		return graph.Instance{}, err
 	}
 	return prep.graphOf(in)
-}
-
-func (p Preparer) load(
-	ld Loader,
-	sc *scenario.Scenario,
-	in scenario.Instance,
-	sh *shared,
-	vars *variables,
-) (sim.Instance, graph.Instance, error) {
-	prep, err := prepare(ld, p.Objects, sc, in, vars)
-	if err != nil {
-		return sim.Instance{}, graph.Instance{}, err
-	}
-	g, err := prep.graphOf(in)
-	if err != nil {
-		return sim.Instance{}, graph.Instance{}, err
-	}
-	inst, err := prep.link(ld, sc, in, sh)
-	return inst, g, err
 }
 
 // prepared is an object as the loader left it for an instance. all is its spec before the loader

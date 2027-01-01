@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 
@@ -20,13 +21,18 @@ import (
 // Variable values, in Scenario.Variables and in Instance.Variables, are given by the name the
 // object declares: a bool, an integer (json.Number) or the hex bytes of the variable (string).
 type Scenario struct {
-	Kernel    *state.Kernel      `json:"kernel,omitempty"`
-	Variables map[string]any     `json:"variables,omitempty"` // for the instances that declare them
-	Instances []Instance         `json:"instances"`
-	Start     *Start             `json:"start,omitempty"`
-	Ctx       map[string]uint64  `json:"ctx,omitempty"` // members of the program context
-	Packet    *packet.Packet     `json:"packet,omitempty"`
-	Maps      map[string][]Entry `json:"maps,omitempty"` // contents, by map name
+	Kernel    *state.Kernel     `json:"kernel,omitempty"`
+	Variables map[string]any    `json:"variables,omitempty"` // for the instances that declare them
+	Instances []Instance        `json:"instances"`
+	Start     *Start            `json:"start,omitempty"`
+	Ctx       map[string]uint64 `json:"ctx,omitempty"` // members of the program context
+	Packet    *packet.Packet    `json:"packet,omitempty"`
+	Maps      map[string]Map    `json:"maps,omitempty"` // by key, see MapKey
+}
+
+// Map is what a scenario says about one map.
+type Map struct {
+	Entries []Entry `json:"entries,omitempty"`
 }
 
 // Entry is an element of a map. Key and Value are values of the types the BTF of the object gives
@@ -34,6 +40,16 @@ type Scenario struct {
 type Entry struct {
 	Key   any `json:"key"`
 	Value any `json:"value"`
+}
+
+// MapKey splits a key of Scenario.Maps. A key is the name the object declares, for the map that the
+// instances share or that only one of them has, or instance/name for the map of one instance.
+func MapKey(key string) (instance, name string) {
+	instance, name, found := strings.Cut(key, "/")
+	if !found {
+		return "", key
+	}
+	return instance, name
 }
 
 // Instance is one loaded copy of an object.
@@ -83,6 +99,8 @@ func (s *Scenario) Validate() error {
 		switch {
 		case in.Name == "":
 			errs = append(errs, fmt.Errorf("instance %d: empty name", i))
+		case strings.Contains(in.Name, "/"):
+			errs = append(errs, fmt.Errorf("instance %q: the name cannot contain /", in.Name))
 		case names[in.Name]:
 			errs = append(errs, fmt.Errorf("instance %q: duplicate name", in.Name))
 		}
@@ -106,17 +124,25 @@ func (s *Scenario) Validate() error {
 			errs = append(errs, fmt.Errorf("packet: %w", err))
 		}
 	}
-	errs = append(errs, checkMaps(s.Maps)...)
+	errs = append(errs, checkMaps(s.Maps, names)...)
 	return errors.Join(errs...)
 }
 
-func checkMaps(contents map[string][]Entry) []error {
+func checkMaps(contents map[string]Map, instances map[string]bool) []error {
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(contents)) {
-		for i, e := range contents[name] {
+	for _, key := range slices.Sorted(maps.Keys(contents)) {
+		instance, name := MapKey(key)
+		switch {
+		case name == "" || strings.Contains(name, "/") || (instance == "" && key != name):
+			errs = append(errs, fmt.Errorf("maps: %q: want a map name or instance/name", key))
+		case instance != "" && !instances[instance]:
+			errs = append(errs, fmt.Errorf("maps: %s: no instance %q", key, instance))
+		}
+
+		for i, e := range contents[key].Entries {
 			if e.Key == nil || e.Value == nil {
 				errs = append(errs,
-					fmt.Errorf("maps: %s[%d]: key and value are both needed", name, i))
+					fmt.Errorf("maps: %s[%d]: key and value are both needed", key, i))
 			}
 		}
 	}

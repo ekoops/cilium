@@ -68,8 +68,9 @@ func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Co
 	reused := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(spec.Maps)) {
 		ms := spec.Maps[name]
-		shared := ms.Pinning == ebpf.PinByName && pins != nil
-		if mp, ok := pins[MapName(name, ms)]; shared && ok {
+		pin, shared := PinName(name, ms)
+		shared = shared && pins != nil
+		if mp, ok := pins[pin]; shared && ok {
 			if err := sameSizes(mp, ms); err != nil {
 				return nil, fmt.Errorf("map %s: %w", name, err)
 			}
@@ -83,7 +84,7 @@ func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Co
 		}
 		c.Maps[name] = mp
 		if shared {
-			pins[MapName(name, ms)] = mp
+			pins[pin] = mp
 		}
 	}
 
@@ -120,6 +121,12 @@ func MapName(key string, spec *ebpf.MapSpec) string {
 		return spec.Name
 	}
 	return key
+}
+
+// PinName returns the name under which the instances share the map of the spec, and whether the
+// spec pins it by name, so that they do.
+func PinName(key string, spec *ebpf.MapSpec) (string, bool) {
+	return MapName(key, spec), spec.Pinning == ebpf.PinByName
 }
 
 // sameSizes checks that a map another collection made, and this one shares, has the same key and

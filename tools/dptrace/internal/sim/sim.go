@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"slices"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
@@ -50,11 +51,13 @@ type Options struct {
 }
 
 // World is the instances of a scenario, loaded. Graph is what check needs to judge their helpers.
-// Decode reads the samples the programs send to an event map; it may be nil.
+// Decode reads the samples the programs send to an event map; it may be nil. Dropped says, a line
+// each, what the scenario gave for a map that the prune removed.
 type World struct {
 	Instances []Instance
 	Graph     *graph.Graph
 	Decode    trace.Decoder
+	Dropped   []string
 }
 
 // Instance is one loaded copy of an object. File names in source lines are relative to SourceDir.
@@ -87,11 +90,12 @@ func Run(
 	}
 
 	rec.Finish()
+	warns := warnings(check.Run(onEmulated(sc.Kernel), l.world.Graph))
 	tr := &trace.Trace{
 		Packet:      &trace.Packet{Summary: packet.Summary(l.data)},
 		Segments:    rec.Segments(),
 		Assumptions: assumptions(sc.Kernel, arrival(l.typ, sc.Ctx), rec.Read()),
-		Warnings:    warnings(check.Run(onEmulated(sc.Kernel), l.world.Graph)),
+		Warnings:    slices.Concat(l.world.Dropped, warns),
 		Error:       rec.Error(err),
 	}
 	if tr.Error == nil {
@@ -139,9 +143,6 @@ func load(prep Preparer, sc *scenario.Scenario) (*loaded, error) {
 
 	w, err := prep.Prepare(sc)
 	if err != nil {
-		return nil, err
-	}
-	if err := w.fill(sc.Maps); err != nil {
 		return nil, err
 	}
 	prog, typ, err := w.start(sc.Start)
