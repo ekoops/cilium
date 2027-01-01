@@ -26,17 +26,10 @@ type GlobalsPart struct {
 // qualifies the names, as instance/name, and is empty when they are not qualified.
 type GroupItem struct {
 	Item
-	Instance  string         `json:"instance,omitempty"`
-	Total     int            `json:"total"`
-	Zero      int            `json:"zero,omitempty"`
-	Variables []VariableItem `json:"variables"`
-}
-
-// VariableItem is a variable and its value as the BTF type writes it. A step cannot add or remove a
-// variable, so it only changes it.
-type VariableItem struct {
-	Item
-	Note string `json:"note,omitempty"`
+	Instance  string `json:"instance,omitempty"`
+	Total     int    `json:"total"`
+	Zero      int    `json:"zero,omitempty"`
+	Variables []Item `json:"variables"`
 }
 
 // varDiff is a variable, the names it and its group are shown by, the instance they are qualified
@@ -110,7 +103,7 @@ func globalsPart(diffs []varDiff, arg string) (*GlobalsPart, error) {
 			part.Groups = append(part.Groups, GroupItem{
 				Item:      Item{Name: d.group},
 				Instance:  d.qualifier,
-				Variables: []VariableItem{},
+				Variables: []Item{},
 			})
 		}
 
@@ -178,12 +171,10 @@ func askedFor(diffs []varDiff, arg string) ([]bool, error) {
 	return nil, fmt.Errorf("%s: %s has no variable named %q", Globals, instance, name)
 }
 
-// item gives the value of the variable after the step, and before it when the step changed it.
-func (d varDiff) item() VariableItem {
-	it := VariableItem{
-		Item: Item{Name: d.name, Value: decoded(d.v.Type, d.after)},
-		Note: d.v.Note,
-	}
+// item gives the value of the variable after the step, and before it when the step changed it. A
+// step cannot add or remove a variable, so it only changes it.
+func (d varDiff) item() Item {
+	it := Item{Name: d.name, Value: decoded(d.v.Type, d.after)}
 	if d.changed() {
 		it.Old, it.Change = decoded(d.v.Type, d.before), Changed
 		if it.Old == it.Value {

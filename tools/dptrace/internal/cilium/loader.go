@@ -72,10 +72,9 @@ func (l *loader) Prepare(
 	return res.Spec, tails, nil
 }
 
-// Link claims the endpoint of the instance, puts its policy programs in the maps that the programs
-// of other endpoints tail call into, and gives the instance the view of its variables.
+// Link claims the endpoint of the instance and puts its policy programs in the maps that the
+// programs of other endpoints tail call into.
 func (l *loader) Link(
-	sc *scenario.Scenario,
 	in scenario.Instance,
 	spec *ebpf.CollectionSpec,
 	inst *sim.Instance,
@@ -83,13 +82,7 @@ func (l *loader) Link(
 	if err := l.claimEndpoint(in, spec); err != nil {
 		return err
 	}
-	if err := insertPolicyPrograms(in.Object, spec, inst.Collection); err != nil {
-		return err
-	}
-
-	var err error
-	inst.Variables, err = variables(*inst, spec, load.CPU(sc))
-	return err
+	return insertPolicyPrograms(in.Object, spec, inst.Collection)
 }
 
 // mapRenames returns the renames the loader asks for an object, from the variables of the spec,

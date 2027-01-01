@@ -206,8 +206,7 @@ func writeMaps(b *strings.Builder, p *inspect.MapsPart) {
 }
 
 // writeGlobals prints a line for each group, and under it the variables of the part: a mark, the
-// name and the value, which for a changed variable is old -> new. A part asked for a name also
-// prints what the variables are for.
+// name and the value, which for a changed variable is old -> new.
 func writeGlobals(b *strings.Builder, p *inspect.GlobalsPart) {
 	groupWidth := 0
 	for _, g := range p.Groups {
@@ -224,10 +223,7 @@ func writeGlobals(b *strings.Builder, p *inspect.GlobalsPart) {
 		}
 		for _, v := range g.Variables {
 			name := strings.TrimPrefix(v.Name, prefix)
-			fmt.Fprintf(b, "    %s %-*s  %s\n", mark(v.Change), width, name, itemValue(v.Item))
-			if p.Shown != "" && v.Note != "" {
-				fmt.Fprintf(b, "        %s\n", v.Note)
-			}
+			fmt.Fprintf(b, "    %s %-*s  %s\n", mark(v.Change), width, name, itemValue(v))
 		}
 
 		switch g.Zero {

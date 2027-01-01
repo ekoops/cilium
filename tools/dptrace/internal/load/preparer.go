@@ -35,10 +35,8 @@ type Loader interface {
 		spec *ebpf.CollectionSpec,
 	) (*ebpf.CollectionSpec, graphbuild.Tails, error)
 
-	// Link finishes an instance once it is linked: it may refuse it, fill its maps and set the
-	// variables that the instance shows.
+	// Link finishes an instance once it is linked: it may refuse it or fill its maps.
 	Link(
-		sc *scenario.Scenario,
 		in scenario.Instance,
 		spec *ebpf.CollectionSpec,
 		inst *sim.Instance,
@@ -218,7 +216,7 @@ func (p *prepared) link(
 		SourceDir:  buildDir(p.spec, in.Object),
 		Debug:      sh.debugOf(in.Object, p.object),
 	}
-	if err := ld.Link(sc, in, p.spec, &inst); err != nil {
+	if err := ld.Link(in, p.spec, &inst); err != nil {
 		return sim.Instance{}, err
 	}
 	return inst, nil

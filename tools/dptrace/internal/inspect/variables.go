@@ -13,13 +13,11 @@ import (
 
 // Variable is a global variable of an instance, for a capture to read: Size bytes at Offset in the
 // value at key 0 of Map, the map that holds its data section. Group is the heading it is listed
-// under and Name the name it is shown by. Note is what a view says about it, and may be empty. Type
-// is its BTF type, nil when it has none.
+// under and Name the name it is shown by. Type is its BTF type, nil when it has none.
 type Variable struct {
 	Instance string
 	Group    string
 	Name     string
-	Note     string
 	Map      emu.Map
 	Offset   uint32
 	Size     uint32
