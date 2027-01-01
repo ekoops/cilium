@@ -30,9 +30,31 @@ type Scenario struct {
 	Maps      map[string]Map    `json:"maps,omitempty"` // by key, see MapKey
 }
 
-// Map is what a scenario says about one map.
+// The pinnings that a Map takes.
+const (
+	PinNone   = "none"
+	PinByName = "by_name"
+)
+
+// Map is what a scenario says about one map. Only what it gives changes the map: the rest stays as
+// the object and the loader leave it. Name is the name the map goes by once its key has found it,
+// and the instances that pin maps by name under one name share one map, which they must make alike.
+// The emulator models neither Flags, which the instances that share a map must agree on, nor Inner.
 type Map struct {
-	Entries []Entry `json:"entries,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Pinning    string  `json:"pinning,omitempty"`
+	MaxEntries *uint32 `json:"max_entries,omitempty"`
+	ValueSize  *uint32 `json:"value_size,omitempty"`
+	Flags      *Flags  `json:"flags,omitempty"`
+	Inner      *Inner  `json:"inner,omitempty"`
+	Entries    []Entry `json:"entries,omitempty"`
+}
+
+// Inner is what a scenario says about the maps that a map of maps holds.
+type Inner struct {
+	MaxEntries *uint32 `json:"max_entries,omitempty"`
+	ValueSize  *uint32 `json:"value_size,omitempty"`
+	Flags      *Flags  `json:"flags,omitempty"`
 }
 
 // Entry is an element of a map. Key and Value are values of the types the BTF of the object gives
@@ -139,11 +161,37 @@ func checkMaps(contents map[string]Map, instances map[string]bool) []error {
 			errs = append(errs, fmt.Errorf("maps: %s: no instance %q", key, instance))
 		}
 
-		for i, e := range contents[key].Entries {
+		m := contents[key]
+		errs = append(errs, checkMap(key, m)...)
+		for i, e := range m.Entries {
 			if e.Key == nil || e.Value == nil {
 				errs = append(errs,
 					fmt.Errorf("maps: %s[%d]: key and value are both needed", key, i))
 			}
+		}
+	}
+	return errs
+}
+
+func checkMap(key string, m Map) []error {
+	var errs []error
+	if strings.Contains(m.Name, "/") {
+		errs = append(errs, fmt.Errorf("maps: %s: name %q cannot contain /", key, m.Name))
+	}
+	switch m.Pinning {
+	case "", PinNone, PinByName:
+	default:
+		errs = append(errs, fmt.Errorf("maps: %s: pinning %q: want %s or %s", key, m.Pinning,
+			PinNone, PinByName))
+	}
+	if m.Flags != nil {
+		if _, err := m.Flags.Value(); err != nil {
+			errs = append(errs, fmt.Errorf("maps: %s: flags: %w", key, err))
+		}
+	}
+	if m.Inner != nil && m.Inner.Flags != nil {
+		if _, err := m.Inner.Flags.Value(); err != nil {
+			errs = append(errs, fmt.Errorf("maps: %s: inner: flags: %w", key, err))
 		}
 	}
 	return errs

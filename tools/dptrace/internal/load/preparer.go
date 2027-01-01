@@ -72,8 +72,8 @@ func (s *shared) debugOf(name string, data []byte) func() (*locals.Debug, error)
 }
 
 // Prepare loads every instance, with its maps and programs linked and the entries of the scenario
-// in its maps. It works in phases: the spec of every instance is prepared, the keys of maps: are
-// resolved against them, and then each instance is linked.
+// in its maps. It works in phases: the spec of every instance is prepared, maps: is applied to
+// them, and then each instance is linked.
 func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 	w := &sim.World{Graph: &graph.Graph{}}
 	if p.Decode != nil {
@@ -93,7 +93,7 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 		return nil, err
 	}
 
-	targets, dropped, err := mapTargets(sc, preps)
+	targets, dropped, err := configure(sc, preps)
 	if err != nil {
 		return nil, err
 	}

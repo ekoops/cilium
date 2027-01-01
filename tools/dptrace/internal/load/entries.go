@@ -24,8 +24,9 @@ func fillEntries(targets []target, instances []sim.Instance) error {
 	for _, t := range targets {
 		h := t.holders[0]
 		c := instances[h.inst].Collection
-		for i, e := range t.entries {
-			if err := put(c.Maps[h.name], c.Specs[h.name], e); err != nil {
+		given := make(map[string]bool)
+		for i, e := range t.cfg.Entries {
+			if err := put(c.Maps[h.name], c.Specs[h.name], e, given); err != nil {
 				errs = append(errs, fmt.Errorf("maps: %s[%d]: %w", t.key, i, err))
 			}
 		}
@@ -33,7 +34,9 @@ func fillEntries(targets []target, instances []sim.Instance) error {
 	return errors.Join(errs...)
 }
 
-func put(mp emu.Map, spec *ebpf.MapSpec, e scenario.Entry) error {
+// put puts an entry in the map. given holds the keys put before it: a map that drops its least
+// recently used element when it is full would drop one of them, and that is an error.
+func put(mp emu.Map, spec *ebpf.MapSpec, e scenario.Entry, given map[string]bool) error {
 	key, err := raw(spec.Key, spec.KeySize, e.Key)
 	if err != nil {
 		return fmt.Errorf("key: %w", err)
@@ -41,6 +44,14 @@ func put(mp emu.Map, spec *ebpf.MapSpec, e scenario.Entry) error {
 	value, err := raw(spec.Value, spec.ValueSize, e.Value)
 	if err != nil {
 		return fmt.Errorf("value: %w", err)
+	}
+
+	if spec.Type == ebpf.LRUHash || spec.Type == ebpf.LRUCPUHash {
+		if !given[string(key)] && len(given) >= int(spec.MaxEntries) {
+			return fmt.Errorf("the map holds %d entries, and a new one would drop an earlier one",
+				spec.MaxEntries)
+		}
+		given[string(key)] = true
 	}
 	if err := mp.Update(key, value, 0); err != nil {
 		return fmt.Errorf("the map refused it: %w", err)
