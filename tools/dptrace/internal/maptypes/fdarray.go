@@ -59,6 +59,15 @@ func (p *ProgArray) SetProgram(slot uint32, prog *emu.Program) error {
 	return nil
 }
 
+// Each calls f for every slot that holds a program, in the order of the slots.
+func (p *ProgArray) Each(f func(slot uint32, prog *emu.Program)) {
+	for slot, prog := range p.slots {
+		if prog != nil {
+			f(uint32(slot), prog)
+		}
+	}
+}
+
 // MapOfMaps is an array of maps or a hash of maps. A program that looks up a key gets a pointer to
 // the map found, which is what Inner is for.
 type MapOfMaps struct {

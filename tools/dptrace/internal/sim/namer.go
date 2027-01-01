@@ -173,7 +173,8 @@ func (n *namer) Listed() []inspect.Map {
 			if slices.ContainsFunc(byName[name], func(o owned) bool { return o.m.Map == mp }) {
 				continue
 			}
-			byName[name] = append(byName[name], owned{in.Name, inspect.Map{Map: mp, Spec: spec}})
+			m := inspect.Map{Map: mp, Spec: spec, Slots: n.slots(mp)}
+			byName[name] = append(byName[name], owned{in.Name, m})
 		}
 	}
 
@@ -189,6 +190,53 @@ func (n *namer) Listed() []inspect.Map {
 	}
 	slices.SortFunc(out, func(a, b inspect.Map) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// programArray is a map that lists the programs it holds.
+type programArray interface {
+	Each(f func(slot uint32, prog *emu.Program))
+}
+
+// slots returns what lists the slots of a program array for a capture, and nil for any other map. A
+// slot names its program, after its instance when the run has several. A slot that is empty because
+// it should hold a program that the emulator cannot run is listed too, with that program.
+func (n *namer) slots(mp emu.Map) func() []inspect.Slot {
+	array, ok := mp.(programArray)
+	if !ok {
+		return nil
+	}
+
+	return func() []inspect.Slot {
+		var out []inspect.Slot
+		held := make(map[uint32]bool)
+		array.Each(func(slot uint32, p *emu.Program) {
+			ref := n.progs[p].ref
+			name := n.spell(ref.Instance, ref.Program)
+			out = append(out, inspect.Slot{Index: slot, Program: name})
+			held[slot] = true
+		})
+
+		for _, in := range n.world.Instances {
+			for at, b := range in.Collection.Broken {
+				if at.Map != mp || held[at.Index] {
+					continue
+				}
+
+				name := n.spell(n.instanceOf(b.Owner), b.Program) + " (cannot be run)"
+				out = append(out, inspect.Slot{Index: at.Index, Program: name})
+				held[at.Index] = true
+			}
+		}
+		return out
+	}
+}
+
+// spell names a program, after its instance when the run has several.
+func (n *namer) spell(instance, program string) string {
+	if len(n.world.Instances) == 1 {
+		return program
+	}
+	return instance + "/" + program
 }
 
 // Unlinked says why a tail call into an empty slot stops the run, when the slot should have held a

@@ -4,9 +4,11 @@
 package inspect
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cilium/ebpf/btf"
@@ -177,14 +179,20 @@ func (d *mapDiff) listAll() (items []Item, truncated bool) {
 
 // find returns the element with the key that text writes: the hex of its bytes, or field=value
 // pairs joined with +, which name the members of the type of the key. The fields that are left out
-// are zero.
+// are zero. The key of a slot of a program array is its number.
 func (d *mapDiff) find(written string) (entryChange, error) {
 	if !d.m.enumerable() {
 		return entryChange{}, fmt.Errorf("%s: the entries of a %s map are not shown", Maps,
 			d.m.Spec.Type)
 	}
 
-	key, err := parseKey(d.m.Spec.Key, int(d.m.Spec.KeySize), written)
+	parse := func() ([]byte, error) {
+		return parseKey(d.m.Spec.Key, int(d.m.Spec.KeySize), written)
+	}
+	if d.m.Slots != nil {
+		parse = func() ([]byte, error) { return parseSlot(written) }
+	}
+	key, err := parse()
 	if err != nil {
 		return entryChange{}, fmt.Errorf("%s: key: %w", Maps, err)
 	}
@@ -196,8 +204,13 @@ func (d *mapDiff) find(written string) (entryChange, error) {
 }
 
 // entryItem names an entry by its key and gives its value after the step, and before it when the
-// step changed it.
+// step changed it. A slot of a program array is named by its number and gives its program.
 func (d *mapDiff) entryItem(c entryChange) Item {
+	if d.m.Slots != nil {
+		index := binary.BigEndian.Uint32(c.Key)
+		return Item{Name: strconv.FormatUint(uint64(index), 10), Value: string(c.New)}
+	}
+
 	it := Item{Name: decoded(d.m.Spec.Key, c.Key), Change: c.Change}
 	if c.New != nil {
 		it.Value = decoded(d.m.Spec.Value, c.New)
