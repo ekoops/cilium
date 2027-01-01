@@ -19,9 +19,9 @@ import (
 
 const eventsMap = "cilium_events"
 
-// newDecoder returns the decoder of the samples the programs send to cilium_events. Its text is a
+// NewDecoder returns the decoder of the samples the programs send to cilium_events. Its text is a
 // line of cilium-dbg monitor -v, with the devices of the scenario named.
-func newDecoder(k *state.Kernel) trace.Decoder {
+func NewDecoder(k *state.Kernel) trace.Decoder {
 	// The dissector of pkg/monitor says at the info level that it starts.
 	logging.SetLogLevel(slog.LevelError)
 

@@ -22,6 +22,7 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/cilium/bpftest"
 	"github.com/cilium/cilium/tools/dptrace/internal/graph"
 	"github.com/cilium/cilium/tools/dptrace/internal/inspect"
+	"github.com/cilium/cilium/tools/dptrace/internal/load"
 	"github.com/cilium/cilium/tools/dptrace/internal/render"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 	"github.com/cilium/cilium/tools/dptrace/internal/server"
@@ -119,7 +120,7 @@ func runCmd(bpfDir *string) *cobra.Command {
 			}
 			defer closeObjects()
 
-			prep := cilium.Preparer{Objects: objects}
+			prep := newPreparer(objects)
 			opts := sim.Options{Sources: objects}
 			if cmd.Flags().Changed("step") {
 				return printStep(cmd, format, prep, sc, opts, step, parts)
@@ -211,7 +212,7 @@ checkout holds both. Only requests addressed to the listening address or to loca
 			}
 
 			fmt.Fprintf(cmd.ErrOrStderr(), "listening on http://%s\n", ln.Addr())
-			return server.New(cilium.Preparer{Objects: objects}, objects).Serve(ln)
+			return server.New(newPreparer(objects), objects).Serve(ln)
 		},
 	}
 	c.Flags().StringVar(&addr, "addr", "127.0.0.1:8484", "address to listen on")
@@ -251,6 +252,10 @@ func loadScenario(path string) (*scenario.Scenario, error) {
 	return scenario.Parse(data)
 }
 
+func newPreparer(objects fs.FS) load.Preparer {
+	return load.Preparer{Objects: objects, NewLoader: cilium.NewLoader, Decode: cilium.NewDecoder}
+}
+
 func loadGraph(bpfDir, scenarioPath string) (*scenario.Scenario, *graph.Graph, error) {
 	sc, err := loadScenario(scenarioPath)
 	if err != nil {
@@ -263,7 +268,7 @@ func loadGraph(bpfDir, scenarioPath string) (*scenario.Scenario, *graph.Graph, e
 	}
 	defer closeObjects()
 
-	g, err := cilium.Graph(objects, sc)
+	g, err := newPreparer(objects).Graph(sc)
 	if err != nil {
 		return nil, nil, err
 	}

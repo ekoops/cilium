@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of Cilium
+
+// Package load loads the instances of a scenario: the spec of each object, its maps and programs
+// linked for the emulator, and the graph of its programs.
+package load
+
+import (
+	"fmt"
+	"io/fs"
+	"sync"
+
+	"github.com/cilium/ebpf"
+
+	"github.com/cilium/cilium/tools/dptrace/internal/collection"
+	"github.com/cilium/cilium/tools/dptrace/internal/emu"
+	"github.com/cilium/cilium/tools/dptrace/internal/graph"
+	"github.com/cilium/cilium/tools/dptrace/internal/graphbuild"
+	"github.com/cilium/cilium/tools/dptrace/internal/kernel/state"
+	"github.com/cilium/cilium/tools/dptrace/internal/locals"
+	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
+	"github.com/cilium/cilium/tools/dptrace/internal/sim"
+	"github.com/cilium/cilium/tools/dptrace/internal/trace"
+)
+
+// Loader does for the objects of a scenario what the scenario does not say. It is temporary: the
+// scenario will say all of it. A Loader serves one scenario.
+type Loader interface {
+	// Prepare sets the variables of the instance in the spec, names its maps and drops what the
+	// instance cannot reach. It returns the spec that remains and where its programs sit in the
+	// program arrays.
+	Prepare(
+		sc *scenario.Scenario,
+		in scenario.Instance,
+		spec *ebpf.CollectionSpec,
+	) (*ebpf.CollectionSpec, graphbuild.Tails, error)
+
+	// Link finishes an instance once it is linked: it may refuse it, fill its maps and set the
+	// variables that the instance shows.
+	Link(
+		sc *scenario.Scenario,
+		in scenario.Instance,
+		spec *ebpf.CollectionSpec,
+		inst *sim.Instance,
+	) error
+}
+
+// Preparer prepares the instances of a scenario from the objects in Objects. NewLoader makes the
+// loader of a scenario. Decode makes the decoder of the samples the programs send to an event map
+// from the kernel of the scenario; it may be nil.
+type Preparer struct {
+	Objects   fs.FS
+	NewLoader func() Loader
+	Decode    func(*state.Kernel) trace.Decoder
+}
+
+// shared is what the instances of a scenario share: the maps pinned by name, which are the same map
+// in every instance that has one, and the DWARF of each object, which the instances made from it
+// read once.
+type shared struct {
+	pins  map[string]emu.Map
+	debug map[string]func() (*locals.Debug, error)
+}
+
+// debugOf returns the function that reads the DWARF of the object with the name and the bytes. It
+// reads it the first time it is called, which is when a state asks for the variables of a program.
+func (s *shared) debugOf(name string, data []byte) func() (*locals.Debug, error) {
+	open, ok := s.debug[name]
+	if !ok {
+		open = sync.OnceValues(func() (*locals.Debug, error) { return locals.Open(data) })
+		s.debug[name] = open
+	}
+	return open
+}
+
+// Prepare loads every instance, with its maps and programs linked.
+func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
+	w := &sim.World{Graph: &graph.Graph{}}
+	if p.Decode != nil {
+		w.Decode = p.Decode(sc.Kernel)
+	}
+	ld := p.NewLoader()
+	sh := &shared{
+		pins:  make(map[string]emu.Map),
+		debug: make(map[string]func() (*locals.Debug, error)),
+	}
+	for _, in := range sc.Instances {
+		inst, g, err := p.load(ld, sc, in, sh)
+		if err != nil {
+			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
+		}
+		w.Instances = append(w.Instances, inst)
+		w.Graph.Instances = append(w.Graph.Instances, g)
+	}
+	return w, nil
+}
+
+// Graph returns the programs of every instance that stay, with the tail calls and helper calls that
+// can run.
+func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
+	ld := p.NewLoader()
+	g := &graph.Graph{}
+	for _, in := range sc.Instances {
+		inst, err := p.instanceGraph(ld, sc, in)
+		if err != nil {
+			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
+		}
+		g.Instances = append(g.Instances, inst)
+	}
+	return g, nil
+}
+
+func (p Preparer) instanceGraph(
+	ld Loader,
+	sc *scenario.Scenario,
+	in scenario.Instance,
+) (graph.Instance, error) {
+	prep, err := prepare(ld, p.Objects, sc, in)
+	if err != nil {
+		return graph.Instance{}, err
+	}
+	return prep.graphOf(in)
+}
+
+func (p Preparer) load(
+	ld Loader,
+	sc *scenario.Scenario,
+	in scenario.Instance,
+	sh *shared,
+) (sim.Instance, graph.Instance, error) {
+	prep, err := prepare(ld, p.Objects, sc, in)
+	if err != nil {
+		return sim.Instance{}, graph.Instance{}, err
+	}
+	g, err := prep.graphOf(in)
+	if err != nil {
+		return sim.Instance{}, graph.Instance{}, err
+	}
+	inst, err := prep.link(ld, sc, in, sh)
+	return inst, g, err
+}
+
+// prepared is an object as the loader left it for an instance. all is its spec before the loader
+// dropped what the instance cannot reach, spec the one that remains, object the bytes of its file,
+// and tails where its programs sit in the program arrays.
+type prepared struct {
+	all    *ebpf.CollectionSpec
+	spec   *ebpf.CollectionSpec
+	object []byte
+	tails  graphbuild.Tails
+}
+
+func prepare(
+	ld Loader,
+	objects fs.FS,
+	sc *scenario.Scenario,
+	in scenario.Instance,
+) (*prepared, error) {
+	spec, data, err := Spec(objects, in.Object)
+	if err != nil {
+		return nil, err
+	}
+	kept, tails, err := ld.Prepare(sc, in, spec)
+	if err != nil {
+		return nil, err
+	}
+	return &prepared{all: spec, spec: kept, object: data, tails: tails}, nil
+}
+
+func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
+	progs, err := graphbuild.Programs(p.spec, buildDir(p.spec, in.Object), p.tails)
+	if err != nil {
+		return graph.Instance{}, err
+	}
+	return graph.Instance{
+		Name:        in.Name,
+		Object:      in.Object,
+		Programs:    progs,
+		Unreachable: removed(p.all, p.spec),
+	}, nil
+}
+
+// link builds the maps and programs of the object. Per-CPU maps get the CPUs the scenario says, and
+// the programs run on the CPU it says.
+func (p *prepared) link(
+	ld Loader,
+	sc *scenario.Scenario,
+	in scenario.Instance,
+	sh *shared,
+) (sim.Instance, error) {
+	coll, err := collection.New(p.spec, PossibleCPUs(sc), CPU(sc), sh.pins)
+	if err != nil {
+		return sim.Instance{}, err
+	}
+
+	types := make(map[string]ebpf.ProgramType, len(p.spec.Programs))
+	for name, prog := range p.spec.Programs {
+		types[name] = prog.Type
+	}
+	inst := sim.Instance{
+		Name:       in.Name,
+		Collection: coll,
+		Types:      types,
+		SourceDir:  buildDir(p.spec, in.Object),
+		Debug:      sh.debugOf(in.Object, p.object),
+	}
+	if err := ld.Link(sc, in, p.spec, &inst); err != nil {
+		return sim.Instance{}, err
+	}
+	return inst, nil
+}

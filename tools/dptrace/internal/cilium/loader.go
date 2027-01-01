@@ -5,6 +5,7 @@ package cilium
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/cilium/ebpf"
 
@@ -13,7 +14,10 @@ import (
 	"github.com/cilium/cilium/pkg/maps/callsmap"
 	"github.com/cilium/cilium/pkg/maps/policymap"
 	"github.com/cilium/cilium/tools/dptrace/internal/collection"
+	"github.com/cilium/cilium/tools/dptrace/internal/graphbuild"
+	"github.com/cilium/cilium/tools/dptrace/internal/load"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
+	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 )
 
 // What the loader (pkg/datapath/loader) does for an object, which a scenario does not repeat: it
@@ -30,6 +34,65 @@ const (
 	callPolicyMap   = "cilium_call_policy"
 	egressPolicyMap = "cilium_egresscall_policy"
 )
+
+// loader is the loader of one scenario. It remembers the endpoints of the instances it has linked.
+type loader struct {
+	endpoints map[uint64]string // the instance of an endpoint id
+}
+
+// NewLoader returns the loader of a scenario.
+func NewLoader() load.Loader {
+	return &loader{endpoints: make(map[uint64]string)}
+}
+
+// Prepare applies the config of the instance, names its maps as the loader does and prepares the
+// spec, which drops what the config cannot reach.
+func (l *loader) Prepare(
+	sc *scenario.Scenario,
+	in scenario.Instance,
+	spec *ebpf.CollectionSpec,
+) (*ebpf.CollectionSpec, graphbuild.Tails, error) {
+	if err := applyConfig(spec, sc.NodeConfig, in.Config); err != nil {
+		return nil, graphbuild.Tails{}, err
+	}
+
+	renames, err := mapRenames(in.Object, spec)
+	if err != nil {
+		return nil, graphbuild.Tails{}, err
+	}
+
+	opts := &bpf.CollectionOptions{PossibleCPUs: load.PossibleCPUs(sc), MapRenames: renames}
+	res, err := bpf.PrepareCollection(slog.New(slog.DiscardHandler), spec, opts)
+	if err != nil {
+		return nil, graphbuild.Tails{}, fmt.Errorf("preparing object: %w", err)
+	}
+
+	tails, err := tailSlots(res.Spec)
+	if err != nil {
+		return nil, graphbuild.Tails{}, err
+	}
+	return res.Spec, tails, nil
+}
+
+// Link claims the endpoint of the instance, puts its policy programs in the maps that the programs
+// of other endpoints tail call into, and gives the instance the view of its variables.
+func (l *loader) Link(
+	sc *scenario.Scenario,
+	in scenario.Instance,
+	spec *ebpf.CollectionSpec,
+	inst *sim.Instance,
+) error {
+	if err := l.claimEndpoint(in, spec); err != nil {
+		return err
+	}
+	if err := insertPolicyPrograms(in.Object, spec, inst.Collection); err != nil {
+		return err
+	}
+
+	var err error
+	inst.Variables, err = variables(*inst, spec, load.CPU(sc))
+	return err
+}
 
 // mapRenames returns the renames the loader asks for an object, from the variables of the spec,
 // which hold the config of the instance. bpf_host.o is loaded on cilium_host, on cilium_net and on
@@ -74,7 +137,7 @@ func renames(err error, m map[string]string) ([]map[string]string, error) {
 
 // claimEndpoint refuses a second instance of bpf_lxc.o with an endpoint id that another has: the
 // two would share their policy map, which a node never has.
-func (n *node) claimEndpoint(in scenario.Instance, spec *ebpf.CollectionSpec) error {
+func (l *loader) claimEndpoint(in scenario.Instance, spec *ebpf.CollectionSpec) error {
 	if in.Object != lxcObject {
 		return nil
 	}
@@ -83,11 +146,11 @@ func (n *node) claimEndpoint(in scenario.Instance, spec *ebpf.CollectionSpec) er
 	if err != nil {
 		return err
 	}
-	if other, ok := n.endpoints[id]; ok {
+	if other, ok := l.endpoints[id]; ok {
 		return fmt.Errorf("endpoint_id %d is also the one of instance %s: give each endpoint its "+
 			"own, since they would share their policy map", id, other)
 	}
-	n.endpoints[id] = in.Name
+	l.endpoints[id] = in.Name
 	return nil
 }
 

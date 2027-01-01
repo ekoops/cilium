@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of Cilium
 
-package cilium
+package load
 
 import (
 	"bytes"
@@ -11,8 +11,8 @@ import (
 	"github.com/cilium/ebpf"
 )
 
-// loadSpec reads the object, and returns what the loader makes of it and the bytes of the file.
-func loadSpec(objects fs.FS, name string) (*ebpf.CollectionSpec, []byte, error) {
+// Spec reads the object, and returns its collection spec and the bytes of the file.
+func Spec(objects fs.FS, name string) (*ebpf.CollectionSpec, []byte, error) {
 	data, err := fs.ReadFile(objects, name)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading object: %w", err)

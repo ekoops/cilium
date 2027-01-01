@@ -15,6 +15,7 @@ import (
 
 	"github.com/cilium/cilium/pkg/datapath/config/types"
 	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
+	"github.com/cilium/cilium/tools/dptrace/internal/load"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 )
 
@@ -31,7 +32,7 @@ func ScenarioFromDump(
 	name, object string,
 	dump io.Reader,
 ) (*scenario.Scenario, error) {
-	spec, _, err := loadSpec(objects, object)
+	spec, _, err := load.Spec(objects, object)
 	if err != nil {
 		return nil, err
 	}
