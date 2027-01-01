@@ -221,7 +221,7 @@ func (w *World) start(s *scenario.Start) (*emu.Program, ebpf.ProgramType, error)
 			return nil, 0, fmt.Errorf("start: program %s cannot be run: %w", s.Program, err)
 		}
 		return nil, 0, fmt.Errorf(
-			"start: %s has no program %s: it is not in the object or the config does not reach it",
+			"start: %s has no program %s: it is not in the object or the variables do not reach it",
 			s.Instance, s.Program)
 	}
 	return nil, 0, fmt.Errorf("start: unknown instance %q", s.Instance)

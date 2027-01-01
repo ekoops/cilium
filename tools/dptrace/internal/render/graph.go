@@ -27,7 +27,7 @@ func Graph(g *graph.Graph) string {
 		}
 
 		if len(in.Unreachable) > 0 {
-			b.WriteString("\nnot reachable under this config:\n")
+			b.WriteString("\nnot reachable with these variables:\n")
 			for _, name := range in.Unreachable {
 				fmt.Fprintf(&b, "  %s\n", name)
 			}

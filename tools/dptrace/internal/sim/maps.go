@@ -95,13 +95,13 @@ func (w *World) fillable() []string {
 }
 
 // checkFillable refuses the maps that hold no entries a scenario could give: those of the data
-// sections are config, and user space fills the maps that hold programs, maps and event rings. key
-// is the key of the map in the collection.
+// sections have variables, which a scenario sets under variables:, and user space fills the maps
+// that hold programs, maps and event rings. key is the key of the map in the collection.
 func checkFillable(key string, spec *ebpf.MapSpec) error {
 	name := collection.MapName(key, spec)
 	switch {
 	case strings.HasPrefix(key, "."):
-		return fmt.Errorf("%s is a data section: its variables are config", name)
+		return fmt.Errorf("%s is a data section: its variables are set under variables:", name)
 	case spec.Type == ebpf.ProgramArray, spec.Type == ebpf.ArrayOfMaps,
 		spec.Type == ebpf.HashOfMaps, spec.Type == ebpf.PerfEventArray:
 		return fmt.Errorf("%s is a %s map, which user space fills: it takes no entries", name,

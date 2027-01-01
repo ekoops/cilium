@@ -55,7 +55,7 @@ func newRootCmd() *cobra.Command {
 func graphCmd(bpfDir *string) *cobra.Command {
 	return &cobra.Command{
 		Use:   "graph <scenario.yaml>",
-		Short: "Show the programs reachable under the config and the tail calls between them",
+		Short: "Show the programs reachable with the variables set and the tail calls between them",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, g, err := loadGraph(*bpfDir, args[0])
