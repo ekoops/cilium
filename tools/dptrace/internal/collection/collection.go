@@ -37,12 +37,12 @@ type Collection struct {
 	Broken    map[Slot]string
 }
 
-// programSetter is the program array the loader fills.
+// programSetter is the program array that user space fills.
 type programSetter interface {
 	SetProgram(slot uint32, p *emu.Program) error
 }
 
-// mapSetter is the map of maps the loader fills.
+// mapSetter is the map of maps that user space fills.
 type mapSetter interface {
 	SetMap(key []byte, inner emu.Map) error
 }
@@ -51,8 +51,8 @@ type mapSetter interface {
 // its programs. Every map starts with the contents the spec gives it, and a data section with the
 // values of its variables.
 //
-// A map pinned by name is shared by the collections of one node: when pins has a map with the name
-// the spec gives it (MapSpec.Name, which the loader may have changed from the key of the map in the
+// A map pinned by name is shared by the collections that have the same pins: when pins has a map
+// with the name the spec gives it (MapSpec.Name, which may differ from the key of the map in the
 // spec), the collection uses it as it is, and the ones it creates are added to pins. pins may be
 // nil.
 func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Collection, error) {
@@ -112,9 +112,9 @@ func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Co
 	return c, nil
 }
 
-// MapName returns the name of the map the loader would create from the spec, which is the one the
-// kernel shows: the key of the map in the collection spec is the name in the object, and the loader
-// renames the maps that belong to one endpoint or device.
+// MapName returns the name of the map created from the spec, which is the one the kernel shows: the
+// key of the map in the collection spec is the name in the object, and the spec may give it another
+// name.
 func MapName(key string, spec *ebpf.MapSpec) string {
 	if spec != nil && spec.Name != "" {
 		return spec.Name
@@ -133,9 +133,8 @@ func sameSizes(mp emu.Map, spec *ebpf.MapSpec) error {
 	return nil
 }
 
-// SetProgram puts the program in the slot of a program array of the collection, as the loader does
-// when it inserts a program the object keeps for another to call. A program the emulator could not
-// link leaves the slot empty and is remembered in Broken.
+// SetProgram puts the program in the slot of a program array of the collection, as user space does.
+// A program the emulator could not link leaves the slot empty and is remembered in Broken.
 func (c *Collection) SetProgram(mapName string, slot uint32, program string) error {
 	mp, ok := c.Maps[mapName].(programSetter)
 	if !ok {
@@ -153,8 +152,8 @@ func (c *Collection) SetProgram(mapName string, slot uint32, program string) err
 	return mp.SetProgram(slot, prog)
 }
 
-// contents returns what the loader puts in a map. The spec of a data section keeps the values of
-// its variables apart from its contents, and the loader writes them over it.
+// contents returns what a map holds when it is created. The spec of a data section keeps the values
+// of its variables apart from its contents, and they are written over it.
 func contents(spec *ebpf.CollectionSpec, name string) ([]ebpf.MapKV, error) {
 	kvs := spec.Maps[name].Contents
 

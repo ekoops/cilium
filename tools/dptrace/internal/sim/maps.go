@@ -40,8 +40,8 @@ func (w *World) fill(contents map[string][]scenario.Entry) error {
 	return errors.Join(errs...)
 }
 
-// find returns the map of the instances that has the name the loader gives it, and its spec. The
-// instances that share a map all have it.
+// find returns the map of the instances that has the name, and its spec. The instances that share a
+// map all have it.
 func (w *World) find(name string) (emu.Map, *ebpf.MapSpec, error) {
 	var (
 		mp    emu.Map
@@ -95,7 +95,7 @@ func (w *World) fillable() []string {
 }
 
 // checkFillable refuses the maps that hold no entries a scenario could give: those of the data
-// sections are config, and the loader fills the maps that hold programs, maps and event rings. key
+// sections are config, and user space fills the maps that hold programs, maps and event rings. key
 // is the key of the map in the collection.
 func checkFillable(key string, spec *ebpf.MapSpec) error {
 	name := collection.MapName(key, spec)
@@ -104,7 +104,7 @@ func checkFillable(key string, spec *ebpf.MapSpec) error {
 		return fmt.Errorf("%s is a data section: its variables are config", name)
 	case spec.Type == ebpf.ProgramArray, spec.Type == ebpf.ArrayOfMaps,
 		spec.Type == ebpf.HashOfMaps, spec.Type == ebpf.PerfEventArray:
-		return fmt.Errorf("%s is a %s map, which the loader fills: it takes no entries", name,
+		return fmt.Errorf("%s is a %s map, which user space fills: it takes no entries", name,
 			spec.Type)
 	}
 	return nil

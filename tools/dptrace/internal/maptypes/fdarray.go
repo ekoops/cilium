@@ -50,7 +50,7 @@ func (p *ProgArray) Program(slot uint32) (*emu.Program, bool) {
 	return p.slots[slot], true
 }
 
-// SetProgram is how the loader fills the array: a program cannot.
+// SetProgram is how user space fills the array: a program cannot.
 func (p *ProgArray) SetProgram(slot uint32, prog *emu.Program) error {
 	if uint64(slot) >= uint64(len(p.slots)) {
 		return fmt.Errorf("slot %d of %d: %w", slot, len(p.slots), emu.E2BIG)
@@ -108,7 +108,7 @@ func (m *MapOfMaps) Inner(key []byte) (emu.Map, bool) {
 	return inner, ok
 }
 
-// SetMap is how the loader fills the map: a program cannot.
+// SetMap is how user space fills the map: a program cannot.
 func (m *MapOfMaps) SetMap(key []byte, inner emu.Map) error {
 	if len(key) != int(m.info.KeySize) {
 		return fmt.Errorf("key of %d bytes for a map with %d: %w", len(key), m.info.KeySize,
