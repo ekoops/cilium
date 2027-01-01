@@ -16,7 +16,7 @@ import (
 // watcher notices a tail call into a program the emulator could not link. The slot is empty then,
 // and the machine goes on as the kernel does for an empty slot, which would give a wrong answer.
 type watcher struct {
-	broken map[collection.Slot]string
+	broken map[collection.Slot]collection.Unrunnable
 	hit    string // the program of the first such call
 }
 
@@ -27,7 +27,7 @@ func (w *watcher) Event(e any) {
 	if !ok || w.hit != "" || !errors.Is(tc.Err, emu.ErrEmptySlot) {
 		return
 	}
-	w.hit = w.broken[collection.Slot{Map: tc.Map, Index: tc.Slot}]
+	w.hit = w.broken[collection.Slot{Map: tc.Map, Index: tc.Slot}].Program
 }
 
 // describe says why a run stopped, and where.

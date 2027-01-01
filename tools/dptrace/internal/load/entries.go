@@ -18,10 +18,17 @@ import (
 
 // fillEntries puts the entries of each target in its map, those of a key in the order they are
 // given. It reports every entry that cannot be put. An entry of a per-CPU map is the value of the
-// CPU the packet runs on.
+// CPU the packet runs on, and the entries of a program array are programs (slots.go).
 func fillEntries(targets []target, instances []sim.Instance) error {
 	var errs []error
 	for _, t := range targets {
+		if t.programs {
+			if err := fillSlots(t, instances); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+
 		h := t.holders[0]
 		c := instances[h.inst].Collection
 		given := make(map[string]bool)

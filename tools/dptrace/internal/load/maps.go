@@ -32,22 +32,27 @@ func spell(sc *scenario.Scenario, h holder) string {
 }
 
 // target is the one map that a key of maps: names, and what the key says about it. The holders are
-// the instances that have it, more than one when they share it.
+// the instances that have it, more than one when they share it. The entries of a program array are
+// not bytes: programs is set for it, and slots has the entries that name a program the prune kept.
 type target struct {
-	key     string
-	cfg     scenario.Map
-	holders []holder
+	key      string
+	cfg      scenario.Map
+	holders  []holder
+	programs bool
+	slots    []slotEntry
 }
 
 // configure applies maps: to the specs that the prune left, over what the loader did to them, and
 // returns the targets, which get their entries once the instances are linked. A key is checked
 // against the objects as they were before the prune, so a name that none declares is an error. A
 // map that the prune removed from every instance that declares it is dropped with what its key
-// says, and the lines that say so are returned.
+// says, and so is an entry of a program array that names a program the prune removed. The lines
+// that say so are returned.
 //
 // It works in steps, and stops at the first one that finds errors: what the keys name, the names
-// and pinnings they give, whether each names one map, the sizes and flags they give, and whether
-// the instances that share a map make it alike.
+// and pinnings they give, whether each names one map, the programs that the entries of a program
+// array name, the sizes and flags they give, and whether the instances that share a map make it
+// alike.
 func configure(sc *scenario.Scenario, preps []*prepared) ([]target, []string, error) {
 	var (
 		targets []target
@@ -75,6 +80,11 @@ func configure(sc *scenario.Scenario, preps []*prepared) ([]target, []string, er
 	if err := checkKeys(sc, preps, targets); err != nil {
 		return nil, nil, err
 	}
+	gone, err := resolveSlots(sc, preps, targets)
+	if err != nil {
+		return nil, nil, err
+	}
+	dropped = append(dropped, gone...)
 	if err := setShape(preps, targets); err != nil {
 		return nil, nil, err
 	}
@@ -352,8 +362,8 @@ func spellings(sc *scenario.Scenario, preps []*prepared) map[string]bool {
 
 // checkTarget refuses what a key cannot say about a map. The maps of the data sections hold
 // variables, which a scenario sets under variables:, so they take no entries. User space fills the
-// maps that hold programs, maps and event rings, so they take none either, and only a map of maps
-// has inner maps. key is how maps: spells the map, name what its object declares it.
+// maps that hold maps and event rings, so they take none either, and only a map of maps has inner
+// maps. key is how maps: spells the map, name what its object declares it.
 func checkTarget(key, name string, spec *ebpf.MapSpec, cfg scenario.Map) error {
 	switch {
 	case len(cfg.Entries) > 0 && strings.HasPrefix(name, "."):
@@ -368,7 +378,7 @@ func checkTarget(key, name string, spec *ebpf.MapSpec, cfg scenario.Map) error {
 }
 
 func userFills(t ebpf.MapType) bool {
-	return t == ebpf.ProgramArray || holdsMaps(t) || t == ebpf.PerfEventArray
+	return holdsMaps(t) || t == ebpf.PerfEventArray
 }
 
 func holdsMaps(t ebpf.MapType) bool {

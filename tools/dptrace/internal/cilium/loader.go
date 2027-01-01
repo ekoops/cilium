@@ -173,7 +173,7 @@ func insertPolicyPrograms(
 		if _, ok := c.Maps[in[0]]; !ok {
 			continue
 		}
-		if err := c.SetProgram(in[0], uint32(id), in[1]); err != nil {
+		if err := c.SetProgram(in[0], uint32(id), c, in[1]); err != nil {
 			return fmt.Errorf("inserting %s in %s[%d]: %w", in[1], in[0], id, err)
 		}
 	}

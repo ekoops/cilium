@@ -34,7 +34,15 @@ type Collection struct {
 	Variables map[string]*ebpf.VariableSpec
 	Programs  map[string]*emu.Program
 	Unlinked  map[string]error
-	Broken    map[Slot]string
+	Broken    map[Slot]Unrunnable
+}
+
+// Unrunnable is the program that a slot should hold and the emulator cannot run: the collection
+// that has it, its name and why it could not be linked.
+type Unrunnable struct {
+	Owner   *Collection
+	Program string
+	Err     error
 }
 
 // programSetter is the program array that user space fills.
@@ -62,7 +70,7 @@ func New(spec *ebpf.CollectionSpec, cpus, cpu int, pins map[string]emu.Map) (*Co
 		Variables: spec.Variables,
 		Programs:  make(map[string]*emu.Program, len(spec.Programs)),
 		Unlinked:  make(map[string]error),
-		Broken:    make(map[Slot]string),
+		Broken:    make(map[Slot]Unrunnable),
 	}
 
 	reused := make(map[string]bool)
@@ -140,23 +148,48 @@ func sameSizes(mp emu.Map, spec *ebpf.MapSpec) error {
 	return nil
 }
 
-// SetProgram puts the program in the slot of a program array of the collection, as user space does.
-// A program the emulator could not link leaves the slot empty and is remembered in Broken.
-func (c *Collection) SetProgram(mapName string, slot uint32, program string) error {
-	mp, ok := c.Maps[mapName].(programSetter)
-	if !ok {
+// SetProgram puts a program of the collection owner, which may be another one, in the slot of a
+// program array of the collection, as user space does. It takes the place of what the slot held. A
+// program the emulator could not link leaves the slot empty and is remembered in Broken.
+func (c *Collection) SetProgram(
+	mapName string,
+	slot uint32,
+	owner *Collection,
+	program string,
+) error {
+	mp := c.Maps[mapName]
+	if _, ok := mp.(programSetter); !ok {
 		return fmt.Errorf("%s is not a program array", mapName)
 	}
 
-	prog, ok := c.Programs[program]
-	if !ok {
-		if _, broken := c.Unlinked[program]; !broken {
-			return fmt.Errorf("no program %s", program)
-		}
-		c.Broken[Slot{Map: c.Maps[mapName], Index: slot}] = program
+	_, linked := owner.Programs[program]
+	_, unlinked := owner.Unlinked[program]
+	if !linked && !unlinked {
+		return fmt.Errorf("no program %s", program)
+	}
+	return c.setProgram(mp, slot, owner, program)
+}
+
+// setProgram puts the program in the slot. A name that is neither linked nor unlinked is kept as a
+// program that cannot be run.
+func (c *Collection) setProgram(mp emu.Map, slot uint32, owner *Collection, name string) error {
+	prog := owner.Programs[name]
+	if err := mp.(programSetter).SetProgram(slot, prog); err != nil {
+		return err
+	}
+
+	at := Slot{Map: mp, Index: slot}
+	if prog != nil {
+		delete(c.Broken, at)
 		return nil
 	}
-	return mp.SetProgram(slot, prog)
+
+	reason, ok := owner.Unlinked[name]
+	if !ok {
+		reason = fmt.Errorf("no program %s", name)
+	}
+	c.Broken[at] = Unrunnable{Owner: owner, Program: name, Err: reason}
+	return nil
 }
 
 // contents returns what a map holds when it is created. The spec of a data section keeps the values
@@ -225,13 +258,7 @@ func (c *Collection) fill(name string, kvs []ebpf.MapKV) error {
 func (c *Collection) fillReference(mp emu.Map, key []byte, ref string) error {
 	switch holder := mp.(type) {
 	case programSetter:
-		slot := binary.LittleEndian.Uint32(key)
-		prog, ok := c.Programs[ref]
-		if !ok {
-			c.Broken[Slot{Map: mp, Index: slot}] = ref
-			return nil
-		}
-		return holder.SetProgram(slot, prog)
+		return c.setProgram(mp, binary.LittleEndian.Uint32(key), c, ref)
 	case mapSetter:
 		inner, ok := c.Maps[ref]
 		if !ok {

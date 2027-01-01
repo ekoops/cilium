@@ -191,12 +191,30 @@ func (n *namer) Listed() []inspect.Map {
 	return out
 }
 
+// Unlinked says why a tail call into an empty slot stops the run, when the slot should have held a
+// program the emulator cannot run. The name has its instance when the program is not the one of the
+// instance whose map holds the slot.
 func (n *namer) Unlinked(m emu.Map, slot uint32) error {
 	for _, in := range n.world.Instances {
-		if name, ok := in.Collection.Broken[collection.Slot{Map: m, Index: slot}]; ok {
-			return fmt.Errorf("tail call into %s, which cannot be run: %w", name,
-				in.Collection.Unlinked[name])
+		b, ok := in.Collection.Broken[collection.Slot{Map: m, Index: slot}]
+		if !ok {
+			continue
 		}
+
+		name := b.Program
+		if b.Owner != in.Collection {
+			name = n.instanceOf(b.Owner) + "/" + name
+		}
+		return fmt.Errorf("tail call into %s, which cannot be run: %w", name, b.Err)
 	}
 	return nil
+}
+
+func (n *namer) instanceOf(c *collection.Collection) string {
+	for _, in := range n.world.Instances {
+		if in.Collection == c {
+			return in.Name
+		}
+	}
+	return "?"
 }
