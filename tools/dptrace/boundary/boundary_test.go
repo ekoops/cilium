@@ -33,9 +33,12 @@ const (
 )
 
 var (
+	// The last line is what is Cilium's and names no Cilium. The word boundaries keep out
+	// bpf_xdp_adjust_tail: and paths such as graphbuild/tailcalls.go.
 	names = regexp.MustCompile(
-		`[Cc]ilium|bpf_(lxc|host|overlay|wireguard)|__config_|__aux_|` +
-			`rodata\.config|data\.aux|AUX\(|CONFIG\(`)
+		`[Cc]ilium|bpf_(lxc|host|overlay|wireguard)|__config_|` +
+			`rodata\.config|data\.aux|AUX\(|CONFIG\(|` +
+			`node_config|kind:node|_aux_|/entry\b|/tail\b|\btail:`)
 	allowed = regexp.MustCompile(`Copyright Authors of Cilium|github\.com/cilium/|cilium/ebpf`)
 	files   = []string{".go", ".js", ".html", ".css"}
 )
