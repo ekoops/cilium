@@ -42,12 +42,11 @@ type target struct {
 	slots    []slotEntry
 }
 
-// configure applies maps: to the specs that the prune left, over what the loader did to them, and
-// returns the targets, which get their entries once the instances are linked. A key is checked
-// against the objects as they were before the prune, so a name that none declares is an error. A
-// map that the prune removed from every instance that declares it is dropped with what its key
-// says, and so is an entry of a program array that names a program the prune removed. The lines
-// that say so are returned.
+// configure applies maps: to the specs that the prune left, and returns the targets, which get
+// their entries once the instances are linked. A key is checked against the objects as they were
+// before the prune, so a name that none declares is an error. A map that the prune removed from
+// every instance that declares it is dropped with what its key says, and so is an entry of a
+// program array that names a program the prune removed. The lines that say so are returned.
 //
 // It works in steps, and stops at the first one that finds errors: what the keys name, the names
 // and pinnings they give, whether each names one map, the programs that the entries of a program

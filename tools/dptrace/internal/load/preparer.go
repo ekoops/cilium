@@ -23,37 +23,13 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/trace"
 )
 
-// Loader does for the objects of a scenario what the scenario does not say. It is temporary: the
-// scenario will say all of it. A Loader serves one scenario.
-type Loader interface {
-	// Prepare names the maps of the instance and drops what its variables cannot reach: the spec
-	// already holds them. It returns the spec that remains and the programs it puts in the program
-	// arrays once the instance is linked.
-	Prepare(
-		sc *scenario.Scenario,
-		in scenario.Instance,
-		spec *ebpf.CollectionSpec,
-	) (*ebpf.CollectionSpec, []Insert, error)
-
-	// Link finishes an instance once it is linked: it may refuse it.
-	Link(in scenario.Instance, spec *ebpf.CollectionSpec) error
-}
-
-// Insert is a program of an instance that the loader puts in a slot of a program array of the
-// instance. Map is the name the object declares.
-type Insert struct {
-	Map     string
-	Slot    uint32
-	Program string
-}
-
-// Preparer prepares the instances of a scenario from the objects in Objects. NewLoader makes the
-// loader of a scenario. Decode makes the decoder of the samples the programs send to an event map
-// from the kernel of the scenario; it may be nil.
+// Preparer prepares the instances of a scenario from the objects in Objects. Prune drops what the
+// variables that its spec holds leave unreachable, and is required. Decode makes the decoder of the
+// samples the programs send to an event map from the kernel of the scenario; it may be nil.
 type Preparer struct {
-	Objects   fs.FS
-	NewLoader func() Loader
-	Decode    func(*state.Kernel) trace.Decoder
+	Objects fs.FS
+	Prune   func(*ebpf.CollectionSpec) (Kept, error)
+	Decode  func(*state.Kernel) trace.Decoder
 }
 
 // shared is what the instances of a scenario share: the maps pinned by name, which are the same map
@@ -83,8 +59,7 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 	if p.Decode != nil {
 		w.Decode = p.Decode(sc.Kernel)
 	}
-	ld := p.NewLoader()
-	preps, targets, dropped, err := prepareAll(ld, p.Objects, sc)
+	preps, targets, dropped, err := prepareAll(p.Prune, p.Objects, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +74,7 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
-		inst, err := preps[i].link(ld, sc, in, sh)
+		inst, err := preps[i].link(sc, in, sh)
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
@@ -116,7 +91,7 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 // Graph returns the programs of every instance that stay, with the tail calls and helper calls that
 // can run. It prepares the scenario as Prepare does, and links nothing.
 func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
-	preps, _, _, err := prepareAll(p.NewLoader(), p.Objects, sc)
+	preps, _, _, err := prepareAll(p.Prune, p.Objects, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -136,14 +111,14 @@ func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
 // program arrays hold. It returns the instances, the maps that maps: names and the lines that say
 // what the prune made void.
 func prepareAll(
-	ld Loader,
+	prune func(*ebpf.CollectionSpec) (Kept, error),
 	objects fs.FS,
 	sc *scenario.Scenario,
 ) ([]*prepared, []target, []string, error) {
 	vars := newVariables(sc)
 	preps := make([]*prepared, len(sc.Instances))
 	for i, in := range sc.Instances {
-		prep, err := prepare(ld, objects, sc, in, vars)
+		prep, err := prepare(prune, objects, in, vars)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
@@ -168,21 +143,19 @@ func prepareAll(
 	return preps, targets, dropped, nil
 }
 
-// prepared is an object as the loader left it for an instance. all is its spec before the loader
-// dropped what the instance cannot reach, spec the one that remains, object the bytes of its file,
-// inserts what the loader puts in its program arrays, and tables what they hold.
+// prepared is an object as an instance has it. all is its spec with the variables of the instance,
+// spec the one that remains once the prune has dropped what they cannot reach, object the bytes of
+// its file, and tables what its program arrays hold.
 type prepared struct {
-	all     *ebpf.CollectionSpec
-	spec    *ebpf.CollectionSpec
-	object  []byte
-	inserts []Insert
-	tables  graphbuild.Tables
+	all    *ebpf.CollectionSpec
+	spec   *ebpf.CollectionSpec
+	object []byte
+	tables graphbuild.Tables
 }
 
 func prepare(
-	ld Loader,
+	prune func(*ebpf.CollectionSpec) (Kept, error),
 	objects fs.FS,
-	sc *scenario.Scenario,
 	in scenario.Instance,
 	vars *variables,
 ) (*prepared, error) {
@@ -193,11 +166,11 @@ func prepare(
 	if err := vars.set(spec, in.Variables); err != nil {
 		return nil, err
 	}
-	kept, inserts, err := ld.Prepare(sc, in, spec)
+	kept, err := prune(spec)
 	if err != nil {
 		return nil, err
 	}
-	return &prepared{all: spec, spec: kept, object: data, inserts: inserts}, nil
+	return &prepared{all: spec, spec: keep(spec, kept), object: data}, nil
 }
 
 func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
@@ -216,7 +189,6 @@ func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
 // link builds the maps and programs of the object. Per-CPU maps get the CPUs the scenario says, and
 // the programs run on the CPU it says.
 func (p *prepared) link(
-	ld Loader,
 	sc *scenario.Scenario,
 	in scenario.Instance,
 	sh *shared,
@@ -230,28 +202,11 @@ func (p *prepared) link(
 	for name, prog := range p.spec.Programs {
 		types[name] = prog.Type
 	}
-	inst := sim.Instance{
+	return sim.Instance{
 		Name:       in.Name,
 		Collection: coll,
 		Types:      types,
 		SourceDir:  buildDir(p.spec, in.Object),
 		Debug:      sh.debugOf(in.Object, p.object),
-	}
-	if err := ld.Link(in, p.spec); err != nil {
-		return sim.Instance{}, err
-	}
-	if err := p.putInserts(coll); err != nil {
-		return sim.Instance{}, err
-	}
-	return inst, nil
-}
-
-// putInserts puts the programs the loader inserts in the program arrays of the linked instance.
-func (p *prepared) putInserts(c *collection.Collection) error {
-	for _, in := range p.inserts {
-		if err := c.SetProgram(in.Map, in.Slot, c, in.Program); err != nil {
-			return fmt.Errorf("inserting %s in %s[%d]: %w", in.Program, in.Map, in.Slot, err)
-		}
-	}
-	return nil
+	}, nil
 }

@@ -253,7 +253,7 @@ func loadScenario(path string) (*scenario.Scenario, error) {
 }
 
 func newPreparer(objects fs.FS) load.Preparer {
-	return load.Preparer{Objects: objects, NewLoader: cilium.NewLoader, Decode: cilium.NewDecoder}
+	return load.Preparer{Objects: objects, Prune: cilium.Prune, Decode: cilium.NewDecoder}
 }
 
 func loadGraph(bpfDir, scenarioPath string) (*scenario.Scenario, *graph.Graph, error) {

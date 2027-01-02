@@ -23,8 +23,8 @@ type slotPut struct {
 // tablesOf tells, for each instance, what its program arrays hold once every instance is linked:
 // the program of the instance in each slot, or an empty name for a slot that holds the program of
 // another one. Each array is filled as a run fills it: with the contents the spec gives it (those
-// of the first instance that has it, when instances share it), then with the programs the loader
-// inserts, instance by instance, and last with the entries of the scenario.
+// of the first instance that has it, when instances share it), then with the entries of the
+// scenario.
 func tablesOf(
 	sc *scenario.Scenario,
 	preps []*prepared,
@@ -48,15 +48,6 @@ func tablesOf(
 						sc.Instances[i].Name, kv, name)
 				}
 				puts[id] = append(puts[id], slotPut{slot, program{i, prog}})
-			}
-		}
-	}
-
-	for i, p := range preps {
-		for _, in := range p.inserts {
-			if spec := p.spec.Maps[in.Map]; spec != nil && spec.Type == ebpf.ProgramArray {
-				id := mapID(preps, holder{i, in.Map})
-				puts[id] = append(puts[id], slotPut{in.Slot, program{i, in.Program}})
 			}
 		}
 	}

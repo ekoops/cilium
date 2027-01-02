@@ -37,9 +37,9 @@ const (
 )
 
 // Map is what a scenario says about one map. Only what it gives changes the map: the rest stays as
-// the object and the loader leave it. Name is the name the map goes by once its key has found it,
-// and the instances that pin maps by name under one name share one map, which they must make alike.
-// The emulator models neither Flags, which the instances that share a map must agree on, nor Inner.
+// the object has it. Name is the name the map goes by once its key has found it, and the instances
+// that pin maps by name under one name share one map, which they must make alike. The emulator
+// models neither Flags, which the instances that share a map must agree on, nor Inner.
 type Map struct {
 	Name       string  `json:"name,omitempty"`
 	Pinning    string  `json:"pinning,omitempty"`

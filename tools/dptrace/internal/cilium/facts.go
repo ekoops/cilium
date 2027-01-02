@@ -15,11 +15,30 @@ import (
 	"github.com/cilium/ebpf/btf"
 
 	"github.com/cilium/cilium/pkg/bpf"
+	"github.com/cilium/cilium/pkg/identity"
+	"github.com/cilium/cilium/pkg/maps/callsmap"
+	"github.com/cilium/cilium/pkg/maps/policymap"
 	"github.com/cilium/cilium/tools/dptrace/internal/btfvalue"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 )
 
-const auxSection = ".data.aux"
+// What the loader (pkg/datapath/loader) does for an object: it names the maps that belong to one
+// endpoint or device, sizes .data.aux for the CPUs, fills the tail call slots and puts the policy
+// programs in the maps the programs of other endpoints tail call into.
+const (
+	lxcObject       = "bpf_lxc.o"
+	hostObject      = "bpf_host.o"
+	overlayObject   = "bpf_overlay.o"
+	wireguardObject = "bpf_wireguard.o"
+	xdpObject       = "bpf_xdp.o"
+
+	callsMap        = "cilium_calls"
+	policyMap       = "cilium_policy"
+	callPolicyMap   = "cilium_call_policy"
+	egressPolicyMap = "cilium_egresscall_policy"
+
+	auxSection = ".data.aux"
+)
 
 // The variables that the loader sets when it sizes .data.aux for the CPUs.
 var auxVariables = []string{"_aux_stride_shift", "_aux_cpu_mask"}
@@ -36,14 +55,12 @@ func facts(
 	vars := make(map[string]any)
 	blocks := make(map[string]scenario.Map)
 
-	renames, err := mapRenames(object, spec)
+	names, err := mapNames(object, spec)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, names := range renames {
-		for declared, name := range names {
-			blocks[instance+"/"+declared] = scenario.Map{Name: name}
-		}
+	for declared, name := range names {
+		blocks[instance+"/"+declared] = scenario.Map{Name: name}
 	}
 
 	slots, err := tailEntries(spec)
@@ -57,15 +74,12 @@ func facts(
 		blocks[key] = block
 	}
 
-	policies, err := policyInserts(object, spec)
+	policies, err := policyEntries(object, instance, spec)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, in := range policies {
-		block := blocks[in.Map]
-		block.Entries = append(block.Entries,
-			scenario.Entry{Key: number(in.Slot), Value: instance + "/" + in.Program})
-		blocks[in.Map] = block
+	for name, entry := range policies {
+		blocks[name] = scenario.Map{Entries: []scenario.Entry{entry}}
 	}
 
 	if _, ok := spec.Maps[auxSection]; ok {
@@ -77,6 +91,45 @@ func facts(
 		maps.Copy(vars, auxVars)
 	}
 	return vars, blocks, nil
+}
+
+// mapNames returns the names the loader gives the maps of an object, by the name the object
+// declares, from the variables of the spec. bpf_host.o is loaded on cilium_host, on cilium_net and
+// on every native device, and names its tail call map after the device it is on, which an instance
+// does not say: it keeps cilium_calls.
+func mapNames(object string, spec *ebpf.CollectionSpec) (map[string]string, error) {
+	switch object {
+	case lxcObject:
+		id, err := variable(spec, "endpoint_id")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{
+			callsMap:  bpf.LocalMapName(callsmap.MapName, uint16(id)),
+			policyMap: bpf.LocalMapName(policymap.MapName, uint16(id)),
+		}, nil
+	case hostObject:
+		id, err := variable(spec, "host_ep_id")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{policyMap: bpf.LocalMapName(policymap.MapName, uint16(id))}, nil
+	case overlayObject:
+		return map[string]string{
+			callsMap: fmt.Sprintf("cilium_calls_overlay_%d", identity.ReservedIdentityWorld),
+		}, nil
+	case wireguardObject, xdpObject:
+		ifindex, err := variable(spec, "interface_ifindex")
+		if err != nil {
+			return nil, err
+		}
+		kind := "wireguard"
+		if object == xdpObject {
+			kind = "xdp"
+		}
+		return map[string]string{callsMap: fmt.Sprintf("cilium_calls_%s_%d", kind, ifindex)}, nil
+	}
+	return nil, nil
 }
 
 // tailEntries returns the entries of cilium_calls: every program of a tail section in the slot its
@@ -125,6 +178,42 @@ func tailSlot(name string, prog *ebpf.ProgramSpec) (uint32, error) {
 		}
 	}
 	return 0, fmt.Errorf("program %s has no tail call slot", name)
+}
+
+// policyEntries returns, by map, the entry that the loader puts in the maps the programs of other
+// endpoints tail call into: the policy program of the instance in the slot of the id of its
+// endpoint. A map the object does not declare has none.
+func policyEntries(
+	object, instance string,
+	spec *ebpf.CollectionSpec,
+) (map[string]scenario.Entry, error) {
+	var (
+		id       uint64
+		err      error
+		programs map[string]string
+	)
+	switch object {
+	case lxcObject:
+		id, err = variable(spec, "endpoint_id")
+		programs = map[string]string{
+			callPolicyMap:   "cil_lxc_policy",
+			egressPolicyMap: "cil_lxc_policy_egress",
+		}
+	case hostObject:
+		id, err = variable(spec, "host_ep_id")
+		programs = map[string]string{callPolicyMap: "cil_host_policy"}
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make(map[string]scenario.Entry)
+	for name, program := range programs {
+		if _, ok := spec.Maps[name]; ok {
+			entries[name] = scenario.Entry{Key: number(uint32(id)), Value: instance + "/" + program}
+		}
+	}
+	return entries, nil
 }
 
 // auxFacts returns what the loader does to .data.aux for the CPUs: the size of its value, which
