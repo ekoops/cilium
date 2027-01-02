@@ -35,7 +35,8 @@ func isNodeLevel(v *ebpf.VariableSpec) bool {
 }
 
 // ScenarioFromDump returns a scenario with one instance of object, with every value of the dump set
-// by the name the object declares: the node-level ones at the top, the others in the instance.
+// by the name the object declares: the node-level ones at the top, the others in the instance. It
+// also says what the loader does for the instance (facts), for the CPUs the scenario gives: one.
 func ScenarioFromDump(
 	objects fs.FS,
 	name, object string,
@@ -73,6 +74,10 @@ func ScenarioFromDump(
 				cfgName, len(raw), v.Size())
 		}
 
+		if err := v.Set(raw); err != nil {
+			return nil, fmt.Errorf("config %s: %w", cfgName, err)
+		}
+
 		level := cfg
 		if isNodeLevel(v) {
 			level = node
@@ -80,8 +85,15 @@ func ScenarioFromDump(
 		level[full] = btfvalue.DecodeVariable(v, spec.ByteOrder, raw)
 	}
 
-	return &scenario.Scenario{
+	sc := &scenario.Scenario{
 		Variables: node,
 		Instances: []scenario.Instance{{Name: name, Object: object, Variables: cfg}},
-	}, nil
+	}
+	vars, blocks, err := facts(spec, name, object, load.PossibleCPUs(sc))
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(cfg, vars)
+	sc.Maps = blocks
+	return sc, nil
 }

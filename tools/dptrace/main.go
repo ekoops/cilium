@@ -281,7 +281,9 @@ func importCmd(bpfDir *string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "import <object> <config-dump.json>",
 		Short: "Print a scenario holding the config values the agent loaded the object with",
-		Long: `Print a scenario holding the config values the agent loaded the object with.
+		Long: `Print a scenario holding the config values the agent loaded the object with, and what
+its loader did for the object: the names of the maps of an endpoint or a device, the tail call
+slots, the policy programs and the size of the per-CPU data, for one CPU.
 
 The object is a file name in the --bpf directory. The agent writes one config dump per load in
 its state directory.`,
