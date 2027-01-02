@@ -15,7 +15,6 @@ import (
 	"github.com/cilium/cilium/pkg/identity"
 	"github.com/cilium/cilium/pkg/maps/callsmap"
 	"github.com/cilium/cilium/pkg/maps/policymap"
-	"github.com/cilium/cilium/tools/dptrace/internal/graphbuild"
 	"github.com/cilium/cilium/tools/dptrace/internal/load"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
 )
@@ -30,6 +29,7 @@ const (
 	wireguardObject = "bpf_wireguard.o"
 	xdpObject       = "bpf_xdp.o"
 
+	callsMap        = "cilium_calls"
 	policyMap       = "cilium_policy"
 	callPolicyMap   = "cilium_call_policy"
 	egressPolicyMap = "cilium_egresscall_policy"
@@ -52,27 +52,23 @@ func (l *loader) Prepare(
 	sc *scenario.Scenario,
 	in scenario.Instance,
 	spec *ebpf.CollectionSpec,
-) (*ebpf.CollectionSpec, graphbuild.Tails, []load.Insert, error) {
+) (*ebpf.CollectionSpec, []load.Insert, error) {
 	renames, err := mapRenames(in.Object, spec)
 	if err != nil {
-		return nil, graphbuild.Tails{}, nil, err
+		return nil, nil, err
 	}
 
 	opts := &bpf.CollectionOptions{PossibleCPUs: load.PossibleCPUs(sc), MapRenames: renames}
 	res, err := bpf.PrepareCollection(slog.New(slog.DiscardHandler), spec, opts)
 	if err != nil {
-		return nil, graphbuild.Tails{}, nil, fmt.Errorf("preparing object: %w", err)
+		return nil, nil, fmt.Errorf("preparing object: %w", err)
 	}
 
-	tails, err := tailSlots(res.Spec)
-	if err != nil {
-		return nil, graphbuild.Tails{}, nil, err
-	}
 	inserts, err := policyInserts(in.Object, res.Spec)
 	if err != nil {
-		return nil, graphbuild.Tails{}, nil, err
+		return nil, nil, err
 	}
-	return res.Spec, tails, inserts, nil
+	return res.Spec, inserts, nil
 }
 
 // Link claims the endpoint of the instance.

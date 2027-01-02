@@ -21,17 +21,11 @@ import (
 	"github.com/cilium/cilium/tools/dptrace/internal/source"
 )
 
-// Tails says where the programs of an object sit in its program arrays: Slots has the slot of each
-// program that sits in one, and Targets the program behind each slot of an array, by the name the
-// programs give the array.
-type Tails struct {
-	Slots   map[string]uint32
-	Targets map[string]map[uint32]string
-}
-
 // Programs returns the programs of the spec, with the file names of their lines relative to dir.
-func Programs(spec *ebpf.CollectionSpec, dir string, tails Tails) ([]graph.Program, error) {
+// tables says what the program arrays of the object hold.
+func Programs(spec *ebpf.CollectionSpec, dir string, tables Tables) ([]graph.Program, error) {
 	var out []graph.Program
+	slots := slotsOf(tables)
 	for _, name := range slices.Sorted(maps.Keys(spec.Programs)) {
 		prog := spec.Programs[name]
 
@@ -48,14 +42,12 @@ func Programs(spec *ebpf.CollectionSpec, dir string, tails Tails) ([]graph.Progr
 			Name:    name,
 			Section: prog.SectionName,
 			Type:    prog.Type,
+			Slots:   slots[name],
 			Insns:   len(prog.Instructions),
-		}
-		if slot, ok := tails.Slots[name]; ok {
-			p.Slot = &slot
 		}
 		lines := source.Lines(prog.Instructions, dir)
 		p.Start = lines[0]
-		p.LiveInsns, p.Calls, p.Helpers = liveCalls(reach, tails.Targets, lines)
+		p.LiveInsns, p.Calls, p.Helpers = liveCalls(reach, tables, lines)
 		accesses, err := ctxscan.Scan(prog.Instructions, liveMask(reach, len(prog.Instructions)))
 		if err != nil {
 			return nil, fmt.Errorf("program %s: %w", name, err)
@@ -68,23 +60,40 @@ func Programs(spec *ebpf.CollectionSpec, dir string, tails Tails) ([]graph.Progr
 		out = append(out, p)
 	}
 
-	slices.SortFunc(out, func(a, b graph.Program) int {
+	order(out)
+	return out, nil
+}
+
+// order puts first the programs that no static tail call leads to, by name, and then the others, by
+// their slots.
+func order(progs []graph.Program) {
+	called := make(map[string]bool)
+	for _, p := range progs {
+		for _, c := range p.Calls {
+			called[c.Target] = true
+		}
+	}
+
+	slices.SortFunc(progs, func(a, b graph.Program) int {
 		switch {
-		case a.Slot == nil && b.Slot == nil:
+		case !called[a.Name] && !called[b.Name]:
 			return strings.Compare(a.Name, b.Name)
-		case a.Slot == nil:
+		case !called[a.Name]:
 			return -1
-		case b.Slot == nil:
+		case !called[b.Name]:
 			return 1
 		}
-		return cmp.Compare(*a.Slot, *b.Slot)
+		return slices.CompareFunc(a.Slots, b.Slots, compareSlots)
 	})
-	return out, nil
+}
+
+func compareSlots(a, b graph.Slot) int {
+	return cmp.Or(strings.Compare(a.Map, b.Map), cmp.Compare(a.Index, b.Index))
 }
 
 func liveCalls(
 	reach *analyze.Reachable,
-	targets map[string]map[uint32]string,
+	tables Tables,
 	lines []source.Line,
 ) (int, []graph.Call, []graph.HelperCall) {
 	var (
@@ -107,7 +116,7 @@ func liveCalls(
 		}
 		if tc, ok := tailCallAt(it); ok && !seen[tc] {
 			seen[tc] = true
-			call := tc.call(targets)
+			call := tc.call(tables)
 			call.At = lines[it.InstructionIndex()]
 			calls = append(calls, call)
 		}

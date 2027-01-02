@@ -27,13 +27,13 @@ import (
 // scenario will say all of it. A Loader serves one scenario.
 type Loader interface {
 	// Prepare names the maps of the instance and drops what its variables cannot reach: the spec
-	// already holds them. It returns the spec that remains, where its programs sit in the program
-	// arrays, and the programs it puts in them once the instance is linked.
+	// already holds them. It returns the spec that remains and the programs it puts in the program
+	// arrays once the instance is linked.
 	Prepare(
 		sc *scenario.Scenario,
 		in scenario.Instance,
 		spec *ebpf.CollectionSpec,
-	) (*ebpf.CollectionSpec, graphbuild.Tails, []Insert, error)
+	) (*ebpf.CollectionSpec, []Insert, error)
 
 	// Link finishes an instance once it is linked: it may refuse it.
 	Link(in scenario.Instance, spec *ebpf.CollectionSpec) error
@@ -132,8 +132,9 @@ func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
 	return g, nil
 }
 
-// prepareAll prepares the spec of every instance and applies maps: to them. It returns the
-// instances, the maps that maps: names and the lines that say what the prune made void.
+// prepareAll prepares the spec of every instance, applies maps: to them and works out what their
+// program arrays hold. It returns the instances, the maps that maps: names and the lines that say
+// what the prune made void.
 func prepareAll(
 	ld Loader,
 	objects fs.FS,
@@ -156,18 +157,26 @@ func prepareAll(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+
+	tables, err := tablesOf(sc, preps, targets)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for i, prep := range preps {
+		prep.tables = tables[i]
+	}
 	return preps, targets, dropped, nil
 }
 
 // prepared is an object as the loader left it for an instance. all is its spec before the loader
 // dropped what the instance cannot reach, spec the one that remains, object the bytes of its file,
-// tails where its programs sit in the program arrays, and inserts what the loader puts in them.
+// inserts what the loader puts in its program arrays, and tables what they hold.
 type prepared struct {
 	all     *ebpf.CollectionSpec
 	spec    *ebpf.CollectionSpec
 	object  []byte
-	tails   graphbuild.Tails
 	inserts []Insert
+	tables  graphbuild.Tables
 }
 
 func prepare(
@@ -184,15 +193,15 @@ func prepare(
 	if err := vars.set(spec, in.Variables); err != nil {
 		return nil, err
 	}
-	kept, tails, inserts, err := ld.Prepare(sc, in, spec)
+	kept, inserts, err := ld.Prepare(sc, in, spec)
 	if err != nil {
 		return nil, err
 	}
-	return &prepared{all: spec, spec: kept, object: data, tails: tails, inserts: inserts}, nil
+	return &prepared{all: spec, spec: kept, object: data, inserts: inserts}, nil
 }
 
 func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
-	progs, err := graphbuild.Programs(p.spec, buildDir(p.spec, in.Object), p.tails)
+	progs, err := graphbuild.Programs(p.spec, buildDir(p.spec, in.Object), p.tables)
 	if err != nil {
 		return graph.Instance{}, err
 	}

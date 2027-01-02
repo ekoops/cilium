@@ -47,11 +47,11 @@ func tailCallAt(it *analyze.Iterator) (tailCall, bool) {
 	return tc, true
 }
 
-func (t tailCall) call(targets map[string]map[uint32]string) graph.Call {
+func (t tailCall) call(tables Tables) graph.Call {
 	c := graph.Call{Map: t.mapName}
 	if t.static {
 		c.Slot = &t.slot
-		c.Target = targets[t.mapName][t.slot]
+		c.Target = tables[t.mapName][t.slot]
 	}
 	return c
 }

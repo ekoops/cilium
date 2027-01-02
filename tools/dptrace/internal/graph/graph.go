@@ -17,7 +17,7 @@ type Graph struct {
 type Instance struct {
 	Name   string
 	Object string
-	// Entry programs first, then tail programs by slot.
+	// The programs that no static tail call leads to first, by name, then the others by slot.
 	Programs    []Program
 	Unreachable []string
 }
@@ -26,7 +26,7 @@ type Program struct {
 	Name      string
 	Section   string
 	Type      ebpf.ProgramType
-	Slot      *uint32     // tail programs only
+	Slots     []Slot      // the slots of its program arrays that hold it, by array and slot
 	Start     source.Line // line of the first instruction; zero when it has no record
 	Insns     int
 	LiveInsns int
@@ -35,10 +35,16 @@ type Program struct {
 	Context   []ContextAccess
 }
 
+// Slot is a slot of a program array. Map is the name the programs of the instance give the array.
+type Slot struct {
+	Map   string
+	Index uint32
+}
+
 type Call struct {
 	Map    string
 	Slot   *uint32     // nil when computed at run time
-	Target string      // empty unless the object itself fills the slot
+	Target string      // the program of the instance in the slot; empty when it holds none
 	At     source.Line // line of the call instruction, as BTF gives it
 }
 

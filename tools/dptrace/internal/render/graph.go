@@ -38,8 +38,12 @@ func Graph(g *graph.Graph) string {
 
 func writeProgram(b *strings.Builder, p graph.Program) {
 	fields := []string{p.Name, p.Section}
-	if p.Slot != nil {
-		fields = append(fields, fmt.Sprintf("slot %d", *p.Slot))
+	if len(p.Slots) > 0 {
+		slots := make([]string, len(p.Slots))
+		for i, s := range p.Slots {
+			slots[i] = fmt.Sprintf("%s[%d]", s.Map, s.Index)
+		}
+		fields = append(fields, strings.Join(slots, ", "))
 	}
 	fields = append(fields, fmt.Sprintf("%d/%d insns", p.LiveInsns, p.Insns))
 	if !p.Start.IsZero() {
