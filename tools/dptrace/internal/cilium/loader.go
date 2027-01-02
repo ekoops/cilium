@@ -15,11 +15,9 @@ import (
 	"github.com/cilium/cilium/pkg/identity"
 	"github.com/cilium/cilium/pkg/maps/callsmap"
 	"github.com/cilium/cilium/pkg/maps/policymap"
-	"github.com/cilium/cilium/tools/dptrace/internal/collection"
 	"github.com/cilium/cilium/tools/dptrace/internal/graphbuild"
 	"github.com/cilium/cilium/tools/dptrace/internal/load"
 	"github.com/cilium/cilium/tools/dptrace/internal/scenario"
-	"github.com/cilium/cilium/tools/dptrace/internal/sim"
 )
 
 // What the loader (pkg/datapath/loader) does for an object, which a scenario does not repeat: it
@@ -48,41 +46,38 @@ func NewLoader() load.Loader {
 }
 
 // Prepare names the maps of the instance as the loader does and prepares the spec, which drops what
-// its variables cannot reach.
+// its variables cannot reach. It also says which policy programs the loader puts in the maps that
+// the programs of other endpoints tail call into.
 func (l *loader) Prepare(
 	sc *scenario.Scenario,
 	in scenario.Instance,
 	spec *ebpf.CollectionSpec,
-) (*ebpf.CollectionSpec, graphbuild.Tails, error) {
+) (*ebpf.CollectionSpec, graphbuild.Tails, []load.Insert, error) {
 	renames, err := mapRenames(in.Object, spec)
 	if err != nil {
-		return nil, graphbuild.Tails{}, err
+		return nil, graphbuild.Tails{}, nil, err
 	}
 
 	opts := &bpf.CollectionOptions{PossibleCPUs: load.PossibleCPUs(sc), MapRenames: renames}
 	res, err := bpf.PrepareCollection(slog.New(slog.DiscardHandler), spec, opts)
 	if err != nil {
-		return nil, graphbuild.Tails{}, fmt.Errorf("preparing object: %w", err)
+		return nil, graphbuild.Tails{}, nil, fmt.Errorf("preparing object: %w", err)
 	}
 
 	tails, err := tailSlots(res.Spec)
 	if err != nil {
-		return nil, graphbuild.Tails{}, err
+		return nil, graphbuild.Tails{}, nil, err
 	}
-	return res.Spec, tails, nil
+	inserts, err := policyInserts(in.Object, res.Spec)
+	if err != nil {
+		return nil, graphbuild.Tails{}, nil, err
+	}
+	return res.Spec, tails, inserts, nil
 }
 
-// Link claims the endpoint of the instance and puts its policy programs in the maps that the
-// programs of other endpoints tail call into.
-func (l *loader) Link(
-	in scenario.Instance,
-	spec *ebpf.CollectionSpec,
-	inst *sim.Instance,
-) error {
-	if err := l.claimEndpoint(in, spec); err != nil {
-		return err
-	}
-	return insertPolicyPrograms(in.Object, spec, inst.Collection)
+// Link claims the endpoint of the instance.
+func (l *loader) Link(in scenario.Instance, spec *ebpf.CollectionSpec) error {
+	return l.claimEndpoint(in, spec)
 }
 
 // mapRenames returns the renames the loader asks for an object, from the variables of the spec,
@@ -145,14 +140,10 @@ func (l *loader) claimEndpoint(in scenario.Instance, spec *ebpf.CollectionSpec) 
 	return nil
 }
 
-// insertPolicyPrograms puts the policy programs of a loaded instance in the maps the programs of
-// other endpoints tail call into, in the slot of the endpoint's id. A map the object does not keep
-// is skipped.
-func insertPolicyPrograms(
-	object string,
-	spec *ebpf.CollectionSpec,
-	c *collection.Collection,
-) error {
+// policyInserts returns the policy programs of an instance that the loader puts in the maps the
+// programs of other endpoints tail call into, in the slot of the endpoint's id. A map the object
+// does not keep is skipped.
+func policyInserts(object string, spec *ebpf.CollectionSpec) ([]load.Insert, error) {
 	var id uint64
 	var err error
 	var inserts [][2]string // map, program
@@ -166,18 +157,16 @@ func insertPolicyPrograms(
 		inserts = [][2]string{{callPolicyMap, "cil_host_policy"}}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 
+	var out []load.Insert
 	for _, in := range inserts {
-		if _, ok := c.Maps[in[0]]; !ok {
-			continue
-		}
-		if err := c.SetProgram(in[0], uint32(id), c, in[1]); err != nil {
-			return fmt.Errorf("inserting %s in %s[%d]: %w", in[1], in[0], id, err)
+		if _, ok := spec.Maps[in[0]]; ok {
+			out = append(out, load.Insert{Map: in[0], Slot: uint32(id), Program: in[1]})
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // lookupVariable finds the config variable of the agent with the name, which the object declares as

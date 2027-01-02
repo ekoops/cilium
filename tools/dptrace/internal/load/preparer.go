@@ -27,20 +27,24 @@ import (
 // scenario will say all of it. A Loader serves one scenario.
 type Loader interface {
 	// Prepare names the maps of the instance and drops what its variables cannot reach: the spec
-	// already holds them. It returns the spec that remains and where its programs sit in the
-	// program arrays.
+	// already holds them. It returns the spec that remains, where its programs sit in the program
+	// arrays, and the programs it puts in them once the instance is linked.
 	Prepare(
 		sc *scenario.Scenario,
 		in scenario.Instance,
 		spec *ebpf.CollectionSpec,
-	) (*ebpf.CollectionSpec, graphbuild.Tails, error)
+	) (*ebpf.CollectionSpec, graphbuild.Tails, []Insert, error)
 
-	// Link finishes an instance once it is linked: it may refuse it or fill its maps.
-	Link(
-		in scenario.Instance,
-		spec *ebpf.CollectionSpec,
-		inst *sim.Instance,
-	) error
+	// Link finishes an instance once it is linked: it may refuse it.
+	Link(in scenario.Instance, spec *ebpf.CollectionSpec) error
+}
+
+// Insert is a program of an instance that the loader puts in a slot of a program array of the
+// instance. Map is the name the object declares.
+type Insert struct {
+	Map     string
+	Slot    uint32
+	Program string
 }
 
 // Preparer prepares the instances of a scenario from the objects in Objects. NewLoader makes the
@@ -156,12 +160,13 @@ func (p Preparer) instanceGraph(
 
 // prepared is an object as the loader left it for an instance. all is its spec before the loader
 // dropped what the instance cannot reach, spec the one that remains, object the bytes of its file,
-// and tails where its programs sit in the program arrays.
+// tails where its programs sit in the program arrays, and inserts what the loader puts in them.
 type prepared struct {
-	all    *ebpf.CollectionSpec
-	spec   *ebpf.CollectionSpec
-	object []byte
-	tails  graphbuild.Tails
+	all     *ebpf.CollectionSpec
+	spec    *ebpf.CollectionSpec
+	object  []byte
+	tails   graphbuild.Tails
+	inserts []Insert
 }
 
 func prepare(
@@ -178,11 +183,11 @@ func prepare(
 	if err := vars.set(spec, in.Variables); err != nil {
 		return nil, err
 	}
-	kept, tails, err := ld.Prepare(sc, in, spec)
+	kept, tails, inserts, err := ld.Prepare(sc, in, spec)
 	if err != nil {
 		return nil, err
 	}
-	return &prepared{all: spec, spec: kept, object: data, tails: tails}, nil
+	return &prepared{all: spec, spec: kept, object: data, tails: tails, inserts: inserts}, nil
 }
 
 func (p *prepared) graphOf(in scenario.Instance) (graph.Instance, error) {
@@ -222,8 +227,21 @@ func (p *prepared) link(
 		SourceDir:  buildDir(p.spec, in.Object),
 		Debug:      sh.debugOf(in.Object, p.object),
 	}
-	if err := ld.Link(in, p.spec, &inst); err != nil {
+	if err := ld.Link(in, p.spec); err != nil {
+		return sim.Instance{}, err
+	}
+	if err := p.putInserts(coll); err != nil {
 		return sim.Instance{}, err
 	}
 	return inst, nil
+}
+
+// putInserts puts the programs the loader inserts in the program arrays of the linked instance.
+func (p *prepared) putInserts(c *collection.Collection) error {
+	for _, in := range p.inserts {
+		if err := c.SetProgram(in.Map, in.Slot, c, in.Program); err != nil {
+			return fmt.Errorf("inserting %s in %s[%d]: %w", in.Program, in.Map, in.Slot, err)
+		}
+	}
+	return nil
 }
