@@ -84,20 +84,7 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 		w.Decode = p.Decode(sc.Kernel)
 	}
 	ld := p.NewLoader()
-	vars := newVariables(sc)
-	preps := make([]*prepared, len(sc.Instances))
-	for i, in := range sc.Instances {
-		prep, err := prepare(ld, p.Objects, sc, in, vars)
-		if err != nil {
-			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
-		}
-		preps[i] = prep
-	}
-	if err := vars.unreached(); err != nil {
-		return nil, err
-	}
-
-	targets, dropped, err := configure(sc, preps)
+	preps, targets, dropped, err := prepareAll(ld, p.Objects, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -127,35 +114,49 @@ func (p Preparer) Prepare(sc *scenario.Scenario) (*sim.World, error) {
 }
 
 // Graph returns the programs of every instance that stay, with the tail calls and helper calls that
-// can run.
+// can run. It prepares the scenario as Prepare does, and links nothing.
 func (p Preparer) Graph(sc *scenario.Scenario) (*graph.Graph, error) {
-	ld := p.NewLoader()
-	vars := newVariables(sc)
+	preps, _, _, err := prepareAll(p.NewLoader(), p.Objects, sc)
+	if err != nil {
+		return nil, err
+	}
+
 	g := &graph.Graph{}
-	for _, in := range sc.Instances {
-		inst, err := p.instanceGraph(ld, sc, in, vars)
+	for i, in := range sc.Instances {
+		inst, err := preps[i].graphOf(in)
 		if err != nil {
 			return nil, fmt.Errorf("instance %s: %w", in.Name, err)
 		}
 		g.Instances = append(g.Instances, inst)
 	}
-	if err := vars.unreached(); err != nil {
-		return nil, err
-	}
 	return g, nil
 }
 
-func (p Preparer) instanceGraph(
+// prepareAll prepares the spec of every instance and applies maps: to them. It returns the
+// instances, the maps that maps: names and the lines that say what the prune made void.
+func prepareAll(
 	ld Loader,
+	objects fs.FS,
 	sc *scenario.Scenario,
-	in scenario.Instance,
-	vars *variables,
-) (graph.Instance, error) {
-	prep, err := prepare(ld, p.Objects, sc, in, vars)
-	if err != nil {
-		return graph.Instance{}, err
+) ([]*prepared, []target, []string, error) {
+	vars := newVariables(sc)
+	preps := make([]*prepared, len(sc.Instances))
+	for i, in := range sc.Instances {
+		prep, err := prepare(ld, objects, sc, in, vars)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("instance %s: %w", in.Name, err)
+		}
+		preps[i] = prep
 	}
-	return prep.graphOf(in)
+	if err := vars.unreached(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	targets, dropped, err := configure(sc, preps)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return preps, targets, dropped, nil
 }
 
 // prepared is an object as the loader left it for an instance. all is its spec before the loader
